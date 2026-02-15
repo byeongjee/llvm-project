@@ -363,10 +363,21 @@ GlobalSetOp::verifySymbolUses(SymbolTableCollection &symbolTable) {
     return emitError("global.set target must be mutable");
 
   Type valueType = getValue().getType();
-  if (globalType != valueType)
-    return emitError("global.set value type does not match target global "
-                     "type: expected ")
-           << globalType << " but got " << valueType;
+  if (globalType != valueType) {
+    bool allowDialectCovariance = false;
+    Dialect &globalDialect = globalType.getDialect();
+    Dialect &valueDialect = valueType.getDialect();
+    if (&globalDialect == &valueDialect &&
+        globalDialect.getNamespace() != "builtin") {
+      allowDialectCovariance = true;
+    }
+    if (!allowDialectCovariance) {
+      return emitError(
+                 "global.set value type does not match target global type: "
+                 "expected ")
+             << globalType << " but got " << valueType;
+    }
+  }
 
   return success();
 }

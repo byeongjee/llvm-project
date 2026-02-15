@@ -149,6 +149,16 @@ def WasmSSA_ConstOp : WasmSSA_Op<"const", [
   let assemblyFormat = "$value attr-dict";
 }
 
+def WasmSSA_RefNullOp : WasmSSA_Op<"ref_null", [ConstantExprOpTrait]> {
+  let summary = "Create a null reference-like value";
+  let description = [{
+    Defines a null value for reference-compatible wasmssa values, including
+    extended dialect value types accepted by WasmSSA_CompatValType.
+  }];
+  let results = (outs WasmSSA_CompatValType: $result);
+  let assemblyFormat = "`:` type($result) attr-dict";
+}
+
 def WasmSSA_FuncOp : WasmSSA_Op<"func", [
     AffineScope, AutomaticAllocationScope,
     SymbolName,
@@ -428,7 +438,7 @@ def WasmSSA_GlobalSetOp : WasmSSA_Op<"global_set", [
      ```
     }];
   let arguments = (ins FlatSymbolRefAttr: $global,
-                       WasmSSA_ValType: $value);
+                       WasmSSA_CompatValType: $value);
   let assemblyFormat = "$global `to` $value `:` type($value) attr-dict";
 }
 
