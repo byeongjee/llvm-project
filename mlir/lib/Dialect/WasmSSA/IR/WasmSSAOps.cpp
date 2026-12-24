@@ -246,6 +246,24 @@ void FuncImportOp::build(OpBuilder &odsBuilder, OperationState &odsState,
 }
 
 //===----------------------------------------------------------------------===//
+// Compat value type helpers
+//===----------------------------------------------------------------------===//
+namespace {
+/// Returns true if a value of type `src` may be returned as type `dst`.
+/// Builtin wasm value types must match exactly. Extension dialects may define
+/// subtyping between their own types (e.g. nullable vs non-null references),
+/// which WasmSSA cannot check, so two distinct types from the same non-builtin
+/// dialect are accepted.
+bool isCompatTypeAssignable(Type dst, Type src) {
+  if (dst == src)
+    return true;
+  Dialect &dstDialect = dst.getDialect();
+  return &dstDialect == &src.getDialect() &&
+         dstDialect.getNamespace() != "builtin";
+}
+} // namespace
+
+//===----------------------------------------------------------------------===//
 // GlobalOp
 //===----------------------------------------------------------------------===//
 namespace {
@@ -516,7 +534,7 @@ LogicalResult ReturnOp::verify() {
                                << resultTypes.size();
   for (auto [idx, resultType, operandType] :
        llvm::enumerate(resultTypes, getOperands().getTypes()))
-    if (resultType != operandType)
+    if (!isCompatTypeAssignable(resultType, operandType))
       return emitOpError("type of return operand #")
              << idx << " (" << operandType
              << ") doesn't match function result type (" << resultType << ")";
