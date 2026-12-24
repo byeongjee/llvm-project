@@ -95,3 +95,12 @@ module {
     wasmssa.return
   }
 }
+
+// -----
+
+module {
+  // expected-error@+1 {{initializer must end with a wasmssa.return}}
+  wasmssa.global @no_return i32 : {
+    %0 = wasmssa.const 17: i32
+  }
+}

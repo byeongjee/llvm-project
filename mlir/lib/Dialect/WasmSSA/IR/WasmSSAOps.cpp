@@ -323,7 +323,10 @@ void GlobalOp::print(OpAsmPrinter &printer) {
 }
 
 LogicalResult GlobalOp::verify() {
-  return success(llvm::isa<ReturnOp>(getGlobalOpTerminatorOp(*this)));
+  Block &initBlock = getInitializer().front();
+  if (initBlock.empty() || !llvm::isa<ReturnOp>(initBlock.back()))
+    return emitOpError("initializer must end with a wasmssa.return");
+  return success();
 }
 
 //===----------------------------------------------------------------------===//
