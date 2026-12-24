@@ -1,5 +1,4 @@
-// RUN: mlir-opt %s | FileCheck %s
-// RUN: mlir-opt %s -verify-diagnostics --split-input-file
+// RUN: mlir-opt %s -verify-diagnostics --split-input-file | FileCheck %s
 
 module {
   wasmssa.global @g i32 mutable : {
