@@ -633,12 +633,15 @@ CIRRecordLowering::accumulateBitFields(RecordDecl::field_iterator field,
         if (!installBest) {
           // Find the next used storage offset to determine what the limit of
           // the current span is. That's either the offset of the next field
-          // with storage (which might be field itself) or the end of the
-          // non-reusable tail padding.
+          // with a member (which might be field itself) or the end of the
+          // non-reusable tail padding. A field with storage has a member, and
+          // so does an empty one, unless it may overlap other fields.
           CharUnits limitOffset;
           for (auto probe = field; probe != fieldEnd; ++probe)
-            if (!CodeGenUtils::isEmptyFieldForLayout(astContext, *probe)) {
-              // A member with storage sets the limit.
+            if (!CodeGenUtils::isEmptyFieldForLayout(astContext, *probe) ||
+                (!probe->isZeroLengthBitField() &&
+                 !probe->isPotentiallyOverlapping())) {
+              // A field with a member of its own sets the limit.
               assert((getFieldBitOffset(*probe) % charBits) == 0 &&
                      "Next storage is not byte-aligned");
               limitOffset = bitsToCharUnits(getFieldBitOffset(*probe));
