@@ -1117,6 +1117,10 @@ public:
   /// Add global annotations for a global value (GlobalOp or FuncOp).
   void addGlobalAnnotations(const clang::ValueDecl *d, mlir::Operation *gv);
 
+  /// Set the attributes for the mcount or fentry call of -pg on a function, or
+  /// on the module for the functions that later passes generate.
+  void setProfilingAttributes(mlir::Operation *op);
+
 private:
   /// Search \p currentClass and its non-virtual base subobjects for \p field,
   /// appending CIR field indices along the path from \p currentClass.
