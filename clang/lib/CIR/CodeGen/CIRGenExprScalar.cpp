@@ -2226,14 +2226,18 @@ mlir::Value CIRGenFunction::emitPointerArithmetic(
   }
 
   QualType elementType = pointerType->getPointeeType();
+  auto ptrTy = mlir::LLVM::LLVMPointerType::get(
+      builder.getContext(), getTypes().getTargetAddressSpace(elementType));
+  unsigned indexWidth = *cgm.getDataLayout().layout.getTypeIndexBitwidth(ptrTy);
   if (isSubtraction) {
     // In p - i, negate in the pointer's index type. In p + (-i), the
     // negation has already taken place in the promoted type of i.
-    auto ptrTy = mlir::LLVM::LLVMPointerType::get(
-        builder.getContext(), getTypes().getTargetAddressSpace(elementType));
-    unsigned width = *cgm.getDataLayout().layout.getTypeIndexBitwidth(ptrTy);
-    index = builder.createIntCast(index, builder.getSIntNTy(width));
+    index = builder.createIntCast(index, builder.getSIntNTy(indexWidth));
     index = builder.createNeg(getLoc(expr->getExprLoc()), index);
+  } else if (!mlir::cast<cir::IntType>(index.getType()).isFundamental()) {
+    index =
+        builder.createIntCast(index, isSigned ? builder.getSIntNTy(indexWidth)
+                                              : builder.getUIntNTy(indexWidth));
   }
 
   if (const VariableArrayType *vla =
