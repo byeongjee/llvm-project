@@ -781,19 +781,26 @@ mlir::LogicalResult CIRGenFunction::emitGotoStmt(const clang::GotoStmt &s) {
   // info support just yet, look at this again once we have it.
   assert(!cir::MissingFeatures::generateDebugInfo());
 
-  cir::GotoOp::create(builder, getLoc(s.getSourceRange()),
-                      getLabelAttr(s.getLabel()));
-
-  // A goto marks the end of a block, create a new one for codegen after
-  // emitGotoStmt can resume building in that block.
-  // Insert the new block to continue codegen after goto.
-  builder.createBlock(builder.getBlock()->getParent());
-
+  emitGotoLabel(getLoc(s.getSourceRange()), s.getLabel());
   return mlir::success();
+}
+
+void CIRGenFunction::emitGotoLabel(mlir::Location loc, const LabelDecl *label) {
+  cir::GotoOp::create(builder, loc, getLabelAttr(label));
+
+  // A goto marks the end of a block, so insert a new one to continue codegen
+  // after it.
+  builder.createBlock(builder.getBlock()->getParent());
 }
 
 mlir::LogicalResult
 CIRGenFunction::emitIndirectGotoStmt(const IndirectGotoStmt &s) {
+  // The destination of `goto *&&label` is known, so the cleanups up to it run.
+  if (const LabelDecl *target = s.getConstantTarget()) {
+    emitGotoLabel(getLoc(s.getSourceRange()), target);
+    return mlir::success();
+  }
+
   // Like in classic codegen, an indirect goto doesn't run any cleanups, since
   // its destination is unknown.  Sema rejects it if it might leave the scope of
   // a variable with a non-trivial cleanup, but not if it might leave the scope
