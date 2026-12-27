@@ -941,6 +941,10 @@ mlir::Attribute ConstantLValueEmitter::tryEmit() {
     if (auto gv = mlir::dyn_cast<cir::GlobalViewAttr>(attr))
       return cir::GlobalViewAttr::get(destTy, gv.getSymbol(), gv.getIndices());
 
+    if (auto go = mlir::dyn_cast<cir::GlobalOffsetAttr>(attr))
+      return cir::GlobalOffsetAttr::get(destTy, go.getSymbol(), go.getOffset(),
+                                        go.getInbounds());
+
     if (mlir::isa<cir::PointerType>(destTy))
       return attr;
   }
