@@ -212,6 +212,9 @@ createCommonSPIRTargetCIRGenInfo(CIRGenTypes &cgt);
 std::unique_ptr<TargetCIRGenInfo>
 createSystemZTargetCIRGenInfo(CIRGenTypes &cgt);
 
+std::unique_ptr<TargetCIRGenInfo>
+createWebAssemblyTargetCIRGenInfo(CIRGenTypes &cgt);
+
 } // namespace clang::CIRGen
 
 #endif // LLVM_CLANG_LIB_CIR_TARGETINFO_H

@@ -3221,6 +3221,7 @@ static bool isHandledDiscardableFuncAttr(mlir::NamedAttribute attr) {
          attr.getName() == CIRDialect::getNoBuiltinAttrName() ||
          attr.getName() == CIRDialect::getOptNoneAttrName() ||
          attr.getName() == CIRDialect::getNakedAttrName() ||
+         attr.getName() == CIRDialect::getNoPrototypeAttrName() ||
          isAArch64SMEAttr(attr) ||
          attr.getName() == CIRDialect::getSYCLModuleIdAttrName() ||
          attr.getName() == CIRDialect::getDontCallErrorAttrName() ||
@@ -3424,7 +3425,8 @@ mlir::LogicalResult CIRToLLVMFuncOpLowering::matchAndRewrite(
   for (cir::UnitAttrKind kind :
        {cir::UnitAttrKind::StrictFP, cir::UnitAttrKind::NoRecurse,
         cir::UnitAttrKind::MustProgress, cir::UnitAttrKind::LikelyModuleLocal,
-        cir::UnitAttrKind::NoBuiltin, cir::UnitAttrKind::Naked})
+        cir::UnitAttrKind::NoBuiltin, cir::UnitAttrKind::Naked,
+        cir::UnitAttrKind::NoPrototype})
     addPassthroughFlag(kind);
   for (cir::UnitAttrKind kind : getAArch64SMEAttrKinds())
     addPassthroughFlag(kind);
@@ -3555,6 +3557,17 @@ CIRToLLVMGlobalOpLowering::lowerGlobalAttributes(
           op.getSanitizerMetadataAttr())
     attributes.push_back(rewriter.getNamedAttr(
         CIRDialect::getSanitizerMetadataAttrName(), sanitizerMetadata));
+
+  SmallVector<mlir::Attribute> targetSpecificAttrs;
+  for (llvm::StringRef name : {CIRDialect::getWasmImportModuleAttrName(),
+                               CIRDialect::getWasmImportNameAttrName(),
+                               CIRDialect::getWasmExportNameAttrName()})
+    if (auto value = op->getAttrOfType<mlir::StringAttr>(name))
+      targetSpecificAttrs.push_back(rewriter.getStrArrayAttr(
+          {name.substr(llvm::StringRef("cir.").size()), value.getValue()}));
+  if (!targetSpecificAttrs.empty())
+    attributes.push_back(rewriter.getNamedAttr(
+        "target_specific_attrs", rewriter.getArrayAttr(targetSpecificAttrs)));
 
   return attributes;
 }
