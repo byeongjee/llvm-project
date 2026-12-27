@@ -146,6 +146,16 @@ defset list<CIR_NamedAttr> CIR_NamedAttrs = {
   def CIR_TargetCPUAttrName : CIR_NamedAttr<"cir.target-cpu">;
   def CIR_TuneCPUAttrName : CIR_NamedAttr<"cir.tune-cpu">;
   def CIR_TargetFeaturesAttrName : CIR_NamedAttr<"cir.target-features">;
+  // Read by LLVM's EntryExitInstrumenter pass, which inserts a call to the
+  // named function. It handles the "-inlined" attributes only after inlining.
+  def CIR_InstrumentFunctionEntryAttrName
+      : CIR_NamedAttr<"cir.instrument-function-entry">;
+  def CIR_InstrumentFunctionExitAttrName
+      : CIR_NamedAttr<"cir.instrument-function-exit">;
+  def CIR_InstrumentFunctionEntryInlinedAttrName
+      : CIR_NamedAttr<"cir.instrument-function-entry-inlined">;
+  def CIR_InstrumentFunctionExitInlinedAttrName
+      : CIR_NamedAttr<"cir.instrument-function-exit-inlined">;
   def CIR_PartitionAttrName : CIR_NamedAttr<"partition">;
   def CIR_AMDGPUFlatWorkGroupSizeAttrName
       : CIR_NamedAttr<"cir.amdgpu-flat-work-group-size">;
