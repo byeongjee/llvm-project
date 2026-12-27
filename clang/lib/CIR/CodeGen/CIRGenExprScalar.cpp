@@ -3409,9 +3409,8 @@ mlir::Value ScalarExprEmitter::VisitUnaryExprOrTypeTraitExpr(
         CharUnits eltSize = cgf.getContext().getTypeSizeInChars(vlaSize.type);
         if (!eltSize.isOne()) {
           mlir::Location loc = cgf.getLoc(e->getSourceRange());
-          mlir::Value eltSizeValue =
-              builder.getConstAPInt(numElts.getLoc(), numElts.getType(),
-                                    cgf.cgm.getSize(eltSize).getValue());
+          mlir::Value eltSizeValue = builder.getConstInt(
+              numElts.getLoc(), numElts.getType(), eltSize.getQuantity());
           return builder.createMul(loc, eltSizeValue, numElts,
                                    cir::OverflowFlags::NoUnsignedWrap);
         }
