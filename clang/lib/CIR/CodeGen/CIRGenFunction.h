@@ -1292,6 +1292,10 @@ public:
   void emitFunctionProlog(const FunctionArgList &args, mlir::Block *entryBB,
                           const FunctionDecl *fd, SourceLocation bodyBeginLoc);
 
+  /// Return true if the current function should be instrumented with
+  /// __cyg_profile_func_* calls.
+  bool shouldInstrumentFunction() const;
+
   /// Emit code for the start of a function.
   /// \param loc       The location to be associated with the function.
   /// \param startLoc  The location of the function body.

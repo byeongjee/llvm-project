@@ -604,6 +604,39 @@ void CIRGenFunction::emitFunctionProlog(const FunctionArgList &args,
   assert(builder.getInsertionBlock() && "Should be valid");
 }
 
+bool CIRGenFunction::shouldInstrumentFunction() const {
+  const CodeGenOptions &codeGenOpts = cgm.getCodeGenOpts();
+  if (!codeGenOpts.InstrumentFunctions &&
+      !codeGenOpts.InstrumentFunctionsAfterInlining &&
+      !codeGenOpts.InstrumentFunctionEntryBare)
+    return false;
+  return curFuncDecl && !curFuncDecl->hasAttr<NoInstrumentFunctionAttr>();
+}
+
+/// Ask LLVM to insert the calls of -finstrument-functions and its variants.
+static void addInstrumentFunctionAttributes(const CodeGenOptions &codeGenOpts,
+                                            cir::FuncOp fn) {
+  auto setAttr = [&](StringRef name, StringRef callee) {
+    fn->setAttr(name, mlir::StringAttr::get(fn.getContext(), callee));
+  };
+
+  if (codeGenOpts.InstrumentFunctions) {
+    setAttr(cir::CIRDialect::getInstrumentFunctionEntryAttrName(),
+            "__cyg_profile_func_enter");
+    setAttr(cir::CIRDialect::getInstrumentFunctionExitAttrName(),
+            "__cyg_profile_func_exit");
+  }
+  if (codeGenOpts.InstrumentFunctionsAfterInlining) {
+    setAttr(cir::CIRDialect::getInstrumentFunctionEntryInlinedAttrName(),
+            "__cyg_profile_func_enter");
+    setAttr(cir::CIRDialect::getInstrumentFunctionExitInlinedAttrName(),
+            "__cyg_profile_func_exit");
+  }
+  if (codeGenOpts.InstrumentFunctionEntryBare)
+    setAttr(cir::CIRDialect::getInstrumentFunctionEntryInlinedAttrName(),
+            "__cyg_profile_func_enter_bare");
+}
+
 void CIRGenFunction::startFunction(GlobalDecl gd, QualType returnType,
                                    cir::FuncOp fn, cir::FuncType funcType,
                                    FunctionArgList args, SourceLocation loc,
@@ -665,6 +698,9 @@ void CIRGenFunction::startFunction(GlobalDecl gd, QualType returnType,
           getTarget().getVScaleRange(getLangOpts(), armStreaming, featureMap))
     fn.setVscaleRangeAttr(cir::VScaleRangeAttr::get(
         fn.getContext(), vscaleRange->first, vscaleRange->second));
+
+  if (shouldInstrumentFunction())
+    addInstrumentFunctionAttributes(cgm.getCodeGenOpts(), fn);
 
   mlir::Block *entryBB = &fn.getBlocks().front();
   builder.setInsertionPointToStart(entryBB);
