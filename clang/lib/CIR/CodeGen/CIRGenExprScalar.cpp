@@ -16,6 +16,7 @@
 #include "CIRGenValue.h"
 
 #include "clang/AST/Expr.h"
+#include "clang/AST/RecordLayout.h"
 #include "clang/AST/StmtVisitor.h"
 #include "clang/CIR/Dialect/IR/CIRTypes.h"
 #include "clang/CIR/MissingFeatures.h"
@@ -3431,10 +3432,62 @@ mlir::Value ScalarExprEmitter::VisitOffsetOfExpr(OffsetOfExpr *e) {
     return builder.getConstAPInt(cgf.getLoc(e->getExprLoc()), type, value);
   }
 
-  cgf.getCIRGenModule().errorNYI(
-      e->getSourceRange(),
-      "ScalarExprEmitter::VisitOffsetOfExpr Can't eval expr as int");
-  return {};
+  // Loop over the components of the offsetof to compute the value.
+  const ASTContext &astContext = cgf.getContext();
+  mlir::Location loc = cgf.getLoc(e->getExprLoc());
+  mlir::Type resultTy = cgf.convertType(e->getType());
+  mlir::Value result = builder.getConstInt(loc, resultTy, 0);
+  QualType currentType = e->getTypeSourceInfo()->getType();
+  for (unsigned i = 0, n = e->getNumComponents(); i != n; ++i) {
+    OffsetOfNode component = e->getComponent(i);
+    mlir::Value offset;
+    switch (component.getKind()) {
+    case OffsetOfNode::Array: {
+      // The index is not promoted, so it may be a bool.
+      const Expr *indexExpr = e->getIndexExpr(component.getArrayExprIndex());
+      mlir::Value index = builder.createBoolIntToIntCast(
+          cgf.emitScalarExpr(indexExpr), resultTy);
+
+      currentType = astContext.getAsArrayType(currentType)->getElementType();
+      mlir::Value elementSize = builder.getConstInt(
+          loc, resultTy,
+          astContext.getTypeSizeInChars(currentType).getQuantity());
+      offset = builder.createMul(loc, index, elementSize);
+      break;
+    }
+
+    case OffsetOfNode::Field: {
+      const FieldDecl *field = component.getField();
+      const ASTRecordLayout &layout =
+          astContext.getASTRecordLayout(currentType->castAsRecordDecl());
+      CharUnits fieldOffset = astContext.toCharUnitsFromBits(
+          layout.getFieldOffset(field->getFieldIndex()));
+      offset = builder.getConstInt(loc, resultTy, fieldOffset.getQuantity());
+      currentType = field->getType();
+      break;
+    }
+
+    case OffsetOfNode::Identifier:
+      llvm_unreachable("dependent __builtin_offsetof");
+
+    case OffsetOfNode::Base: {
+      if (component.getBase()->isVirtual()) {
+        cgf.cgm.errorUnsupported(e, "virtual base in offsetof");
+        continue;
+      }
+
+      const ASTRecordLayout &layout =
+          astContext.getASTRecordLayout(currentType->castAsRecordDecl());
+      currentType = component.getBase()->getType();
+      CharUnits baseOffset =
+          layout.getBaseClassOffset(currentType->castAsCXXRecordDecl());
+      offset = builder.getConstInt(loc, resultTy, baseOffset.getQuantity());
+      break;
+    }
+    }
+    result = builder.createAdd(loc, result, offset);
+  }
+  return result;
 }
 
 mlir::Value ScalarExprEmitter::VisitUnaryReal(const UnaryOperator *e) {
