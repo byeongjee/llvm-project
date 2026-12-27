@@ -8638,12 +8638,13 @@ def CIR_BitPopcountOp : CIR_BitOpBase<"popcount", CIR_AnyUIntType > {
 }
 
 def CIR_BitReverseOp : CIR_BitOpBase<"bitreverse",
-  CIR_UIntOfWidths<[8, 16, 32, 64]>
+  CIR_ScalarOrVectorOf<CIR_AnyUIntType>
 > {
   let summary = "Reverse the bit pattern of the operand integer";
   let description = [{
-    The `cir.bitreverse` operation reverses the bits of the operand integer. Its
-    only argument must be of unsigned integer types of width 8, 16, 32, or 64.
+    The `cir.bitreverse` operation reverses the bits of the operand. The operand
+    must be an unsigned integer or a vector of unsigned integers, whose elements
+    are reversed separately.
 
     Example:
 

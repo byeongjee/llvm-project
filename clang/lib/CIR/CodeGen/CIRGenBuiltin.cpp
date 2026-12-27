@@ -2219,7 +2219,23 @@ RValue CIRGenFunction::emitBuiltinExpr(const GlobalDecl &gd, unsigned builtinID,
                                             arg.getType(), arg, false);
     return RValue::get(result);
   }
-  case Builtin::BI__builtin_elementwise_bitreverse:
+  case Builtin::BI__builtin_elementwise_bitreverse: {
+    QualType argTy = e->getArg(0)->getType();
+    if (argTy->isMatrixType())
+      return errorBuiltinNYI(*this, e, builtinID);
+    mlir::Value arg = emitScalarExpr(e->getArg(0));
+    // CIR models bool as cir.bool rather than an integer. Reversing its single
+    // bit does not change it.
+    if (argTy->isBooleanType() || argTy->isExtVectorBoolType())
+      return RValue::get(arg);
+    // cir.bitreverse requires an unsigned operand.
+    mlir::Type unsignedTy =
+        convertType(getContext().getCorrespondingUnsignedType(argTy));
+    mlir::Value result =
+        cir::BitReverseOp::create(builder, getLoc(e->getExprLoc()),
+                                  builder.createIntCast(arg, unsignedTy));
+    return RValue::get(builder.createIntCast(result, arg.getType()));
+  }
   case Builtin::BI__builtin_elementwise_popcount:
   case Builtin::BI__builtin_elementwise_canonicalize:
     return errorBuiltinNYI(*this, e, builtinID);
