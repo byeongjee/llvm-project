@@ -18,6 +18,7 @@ add_clang_library(clangCIR
   CIRGenAMDGPU.cpp
   CIRGenBuiltinRISCV.cpp
   CIRGenBuiltinSPIRV.cpp
+  CIRGenBuiltinWebAssembly.cpp
   CIRGenBuiltinX86.cpp
   CIRGenCall.cpp
   CIRGenClass.cpp
