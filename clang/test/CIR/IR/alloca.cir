@@ -4,6 +4,7 @@
 !u64i = !cir.int<u, 64>
 !u8i = !cir.int<u, 8>
 !s32i = !cir.int<s, 32>
+!u32i = !cir.int<u, 32>
 !void = !cir.void
 module {
   cir.func dso_local @_Z11test_allocam(%arg0: !u64i) -> !cir.ptr<!void> {
@@ -12,7 +13,7 @@ module {
     cir.store %arg0, %0 : !u64i, !cir.ptr<!u64i>
     %2 = cir.load align(8) %0 : !cir.ptr<!u64i>, !u64i
     // Dynamically sized alloca
-    %3 = cir.alloca "bi_alloca" align(16) size(%2) : !cir.ptr<!u8i>
+    %3 = cir.alloca "bi_alloca" align(16) size(%2) : !cir.ptr<!u8i>, !u64i
     %4 = cir.cast bitcast %3 : !cir.ptr<!u8i> -> !cir.ptr<!void>
     cir.store %4, %1 : !cir.ptr<!void>, !cir.ptr<!cir.ptr<!void>>
     %5 = cir.load %1 : !cir.ptr<!cir.ptr<!void>>, !cir.ptr<!void>
@@ -24,7 +25,7 @@ module {
   // CHECK:   %1 = cir.alloca "" align(8) return_slot : !cir.ptr<!cir.ptr<!void>>
   // CHECK:   cir.store %arg0, %0 : !u64i, !cir.ptr<!u64i>
   // CHECK:   %2 = cir.load align(8) %0 : !cir.ptr<!u64i>, !u64i
-  // CHECK:   %3 = cir.alloca "bi_alloca" align(16) size(%2) : !cir.ptr<!u8i>
+  // CHECK:   %3 = cir.alloca "bi_alloca" align(16) size(%2) : !cir.ptr<!u8i>, !u64i
   // CHECK:   %4 = cir.cast bitcast %3 : !cir.ptr<!u8i> -> !cir.ptr<!void>
   // CHECK:   cir.store %4, %1 : !cir.ptr<!void>, !cir.ptr<!cir.ptr<!void>>
   // CHECK:   %5 = cir.load %1 : !cir.ptr<!cir.ptr<!void>>, !cir.ptr<!void>
@@ -55,10 +56,14 @@ module {
 
     // dynamic size, no flags
     %sz = cir.const #cir.int<4> : !u64i
-    %7 = cir.alloca "h" align(16) size(%sz) : !cir.ptr<!u8i>
+    %7 = cir.alloca "h" align(16) size(%sz) : !cir.ptr<!u8i>, !u64i
 
     // dynamic size + init
-    %8 = cir.alloca "i" align(16) init size(%sz) : !cir.ptr<!u8i>
+    %8 = cir.alloca "i" align(16) init size(%sz) : !cir.ptr<!u8i>, !u64i
+
+    // dynamic size of a 32-bit target
+    %sz32 = cir.const #cir.int<4> : !u32i
+    %9 = cir.alloca "j" align(16) size(%sz32) : !cir.ptr<!u8i>, !u32i
 
     cir.return
   }
@@ -70,6 +75,7 @@ module {
   // CHECK:   cir.alloca "e" align(4) cleanup_dest_slot : !cir.ptr<!s32i>
   // CHECK:   cir.alloca "" align(4) return_slot : !cir.ptr<!s32i>
   // CHECK:   cir.alloca "f" align(4) init const cleanup_dest_slot return_slot : !cir.ptr<!s32i>
-  // CHECK:   cir.alloca "h" align(16) size(%{{.*}}) : !cir.ptr<!u8i>
-  // CHECK:   cir.alloca "i" align(16) init size(%{{.*}}) : !cir.ptr<!u8i>
+  // CHECK:   cir.alloca "h" align(16) size(%{{.*}}) : !cir.ptr<!u8i>, !u64i
+  // CHECK:   cir.alloca "i" align(16) init size(%{{.*}}) : !cir.ptr<!u8i>, !u64i
+  // CHECK:   cir.alloca "j" align(16) size(%{{.*}}) : !cir.ptr<!u8i>, !u32i
 }

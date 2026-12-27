@@ -1,0 +1,11 @@
+// RUN: cir-opt %s -verify-diagnostics
+
+!s32i = !cir.int<s, 32>
+
+module {
+  cir.func @signed_size(%n: !s32i) {
+    // expected-error@+1 {{'cir.alloca' op operand #0 must be fundamental unsigned integer type}}
+    %0 = cir.alloca "a" align(4) size(%n) : !cir.ptr<!s32i>, !s32i
+    cir.return
+  }
+}
