@@ -95,6 +95,35 @@ static RValue emitBuiltinVectorReduction(CIRGenFunction &cgf,
           .getResult());
 }
 
+/// Emit the operand of a generic bit counting builtin. It is an integer, a
+/// bool or a bool vector; the latter two are converted to an unsigned integer
+/// with as many bits as there are bools.
+static mlir::Value emitBitCountExpr(CIRGenFunction &cgf, const Expr *e) {
+  CIRGenBuilderTy &builder = cgf.getBuilder();
+  mlir::Value argValue = cgf.emitScalarExpr(e);
+
+  if (mlir::isa<cir::BoolType>(argValue.getType()))
+    return builder.createBoolToInt(argValue, builder.getUIntNTy(1));
+
+  // Boolean vectors can be casted directly to its bitfield representation. We
+  // intentionally do not round up to the next power of two size and let LLVM
+  // handle the trailing bits.
+  //
+  // In big endian mode, the bitfield representation has a reversed bit order,
+  // hence the need to add an operation to reverse it back to the expected
+  // order.
+  if (auto vecTy = mlir::dyn_cast<cir::VectorType>(argValue.getType());
+      vecTy && mlir::isa<cir::BoolType>(vecTy.getElementType())) {
+    cir::IntType storageTy = builder.getUIntNTy(vecTy.getFixedSize());
+    argValue = builder.createBitcast(argValue, storageTy);
+    if (cgf.getTarget().isBigEndian())
+      argValue = cir::BitReverseOp::create(builder, cgf.getLoc(e->getExprLoc()),
+                                           argValue);
+  }
+
+  return argValue;
+}
+
 /// Emit a clz/ctz bit op with optional fallback for __builtin_c[lt]zg and
 /// __builtin_elementwise_c[lt]zg.
 /// When a fallback is present, the result is the fallback value if the input is
@@ -109,14 +138,21 @@ static RValue emitBuiltinBitOpWithFallback(CIRGenFunction &cgf,
 
   if (!hasFallback)
     assert(!cir::MissingFeatures::builtinCheckKind());
-  else
-    assert(!cir::MissingFeatures::builtinBitCountExpr());
 
   CIRGenBuilderTy &builder = cgf.getBuilder();
   QualType argTy = e->getArg(0)->getType();
-  mlir::Value arg = builder.createIntCast(
-      cgf.emitScalarExpr(e->getArg(0)),
-      cgf.convertType(cgf.getContext().getCorrespondingUnsignedType(argTy)));
+  bool isBool = argTy->isBooleanType() || argTy->isExtVectorBoolType();
+  if (isElementwise && isBool) {
+    cgf.cgm.errorNYI(e->getSourceRange(),
+                     "elementwise clzg/ctzg on a boolean operand");
+    return cgf.getUndefRValue(e->getType());
+  }
+
+  mlir::Value arg = emitBitCountExpr(cgf, e->getArg(0));
+  if (!isBool)
+    arg = builder.createIntCast(
+        arg,
+        cgf.convertType(cgf.getContext().getCorrespondingUnsignedType(argTy)));
   mlir::Value result = createBuiltinBitOp<Op>(cgf, e, arg, poisonZero);
   if (!hasFallback)
     return RValue::get(result);
@@ -1610,8 +1646,10 @@ RValue CIRGenFunction::emitBuiltinExpr(const GlobalDecl &gd, unsigned builtinID,
   case Builtin::BI__builtin_popcount:
   case Builtin::BI__builtin_popcountl:
   case Builtin::BI__builtin_popcountll:
-  case Builtin::BI__builtin_popcountg:
     return emitBuiltinBitOp<cir::BitPopcountOp>(*this, e);
+  case Builtin::BI__builtin_popcountg:
+    return RValue::get(createBuiltinBitOp<cir::BitPopcountOp>(
+        *this, e, emitBitCountExpr(*this, e->getArg(0))));
 
   // Always return the argument of __builtin_unpredictable.  LLVM does not
   // have an intrinsic corresponding to this builtin.  Metadata for this
