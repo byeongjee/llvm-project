@@ -77,6 +77,10 @@ public:
     assert(!cir::MissingFeatures::atomicInfoGetAtomicPointer());
     return nullptr;
   }
+  mlir::Value getAtomicSizeValue() const {
+    CharUnits size = cgf.getContext().toCharUnitsFromBits(atomicSizeInBits);
+    return cgf.getBuilder().getConstInt(loc, cgf.sizeTy, size.getQuantity());
+  }
   bool shouldUseLibCall() const { return useLibCall; }
   const LValue &getAtomicLValue() const { return lvalue; }
   Address getAtomicAddress() const {
@@ -157,6 +161,9 @@ public:
                             cir::MemOrder success, cir::MemOrder failure,
                             bool isWeak);
 
+  /// Emits an atomic store of the value in \p srcAddr as a library call.
+  void emitAtomicStoreLibCall(Address srcAddr, cir::MemOrder order) const;
+
   /// Materialize an atomic r-value in atomic-layout memory.
   Address materializeRValue(RValue rvalue, mlir::Location loc) const;
 
@@ -165,6 +172,23 @@ public:
 
 private:
   bool requiresMemSetZero(mlir::Type ty) const;
+
+  /// Add \p addr to \p args as an argument of type void *.
+  void addVoidPtrArg(CallArgList &args, Address addr) const;
+
+  /// Add the C ABI value of \p order to \p args as an argument of type int.
+  void addMemOrderArg(CallArgList &args, cir::MemOrder order) const;
+
+  /// Emits atomic load as a library call that writes the value to \p destAddr.
+  void emitAtomicLoadLibCall(Address destAddr, cir::MemOrder order) const;
+
+  /// Emits atomic compare-and-exchange sequence as a library call. If the
+  /// exchange fails, the call writes the observed value to \p expectedAddr.
+  /// \returns Whether the exchange took place.
+  mlir::Value emitAtomicCompareExchangeLibCall(Address expectedAddr,
+                                               Address desiredAddr,
+                                               cir::MemOrder success,
+                                               cir::MemOrder failure) const;
 
   /// Emits atomic load as a CIR operation.
   mlir::Value emitAtomicLoadOp(cir::MemOrder order, bool isVolatile,
@@ -212,6 +236,9 @@ static void setAMDGPUAtomicMetadata(CIRGenFunction &cgf, mlir::Operation *op,
       mlir::isa<cir::SingleType>(fetchOp.getVal().getType()))
     cir::setUnitAttr(op, cir::UnitAttrKind::AMDGPUIgnoreDenormalMode);
 }
+
+static RValue emitAtomicLibCall(CIRGenFunction &cgf, llvm::StringRef funcName,
+                                QualType resultType, CallArgList &args);
 
 // This function emits any expression (scalar, complex, or aggregate)
 // into a temporary alloca.
@@ -313,14 +340,75 @@ RValue AtomicInfo::convertAtomicTempToRValue(Address addr,
   return RValue::get(nullptr);
 }
 
+void AtomicInfo::addVoidPtrArg(CallArgList &args, Address addr) const {
+  mlir::Value ptr =
+      cgf.getBuilder().createPtrBitcast(addr.emitRawPointer(), cgf.cgm.voidTy);
+  args.add(RValue::get(ptr), cgf.getContext().VoidPtrTy);
+}
+
+void AtomicInfo::addMemOrderArg(CallArgList &args, cir::MemOrder order) const {
+  QualType intTy = cgf.getContext().IntTy;
+  mlir::Value orderVal = cgf.getBuilder().getConstInt(
+      loc, cgf.convertType(intTy), static_cast<uint64_t>(order));
+  args.add(RValue::get(orderVal), intTy);
+}
+
+void AtomicInfo::emitAtomicLoadLibCall(Address destAddr,
+                                       cir::MemOrder order) const {
+  // void __atomic_load(size_t size, void *mem, void *return, int order);
+  CallArgList args;
+  args.add(RValue::get(getAtomicSizeValue()), cgf.getContext().getSizeType());
+  addVoidPtrArg(args, getAtomicAddress());
+  addVoidPtrArg(args, destAddr);
+  addMemOrderArg(args, order);
+  emitAtomicLibCall(cgf, "__atomic_load", cgf.getContext().VoidTy, args);
+}
+
+void AtomicInfo::emitAtomicStoreLibCall(Address srcAddr,
+                                        cir::MemOrder order) const {
+  // void __atomic_store(size_t size, void *mem, void *val, int order);
+  CallArgList args;
+  args.add(RValue::get(getAtomicSizeValue()), cgf.getContext().getSizeType());
+  addVoidPtrArg(args, getAtomicAddress());
+  addVoidPtrArg(args, srcAddr);
+  addMemOrderArg(args, order);
+  emitAtomicLibCall(cgf, "__atomic_store", cgf.getContext().VoidTy, args);
+}
+
+mlir::Value AtomicInfo::emitAtomicCompareExchangeLibCall(
+    Address expectedAddr, Address desiredAddr, cir::MemOrder success,
+    cir::MemOrder failure) const {
+  // bool __atomic_compare_exchange(size_t size, void *obj, void *expected,
+  // void *desired, int success, int failure);
+  CallArgList args;
+  args.add(RValue::get(getAtomicSizeValue()), cgf.getContext().getSizeType());
+  addVoidPtrArg(args, getAtomicAddress());
+  addVoidPtrArg(args, expectedAddr);
+  addVoidPtrArg(args, desiredAddr);
+  addMemOrderArg(args, success);
+  addMemOrderArg(args, failure);
+  return emitAtomicLibCall(cgf, "__atomic_compare_exchange",
+                           cgf.getContext().BoolTy, args)
+      .getValue();
+}
+
 RValue AtomicInfo::emitAtomicLoad(AggValueSlot resultSlot, SourceLocation loc,
                                   bool asValue, cir::MemOrder order,
                                   bool isVolatile) {
   // Check whether we should use a library call.
   if (shouldUseLibCall()) {
-    assert(!cir::MissingFeatures::atomicUseLibCall());
-    cgf.cgm.errorNYI(loc, "emitAtomicLoad: emit atomic lib call");
-    return RValue::get(nullptr);
+    Address tempAddr = Address::invalid();
+    if (!resultSlot.isIgnored()) {
+      assert(getEvaluationKind() == TEK_Aggregate);
+      tempAddr = resultSlot.getAddress();
+    } else {
+      tempAddr = createTempAlloca();
+    }
+
+    emitAtomicLoadLibCall(tempAddr, order);
+
+    // Okay, turn that back into the original value type.
+    return convertAtomicTempToRValue(tempAddr, resultSlot, loc, asValue);
   }
 
   // Okay, we're doing this natively.
@@ -502,6 +590,18 @@ RValue AtomicInfo::convertToValueOrAtomic(mlir::Value intVal,
 std::pair<RValue, mlir::Value> AtomicInfo::emitAtomicCompareExchange(
     RValue expected, RValue desired, SourceLocation sourceLoc,
     cir::MemOrder success, cir::MemOrder failure, bool isWeak) {
+  // Check whether we should use a library call.
+  if (shouldUseLibCall()) {
+    // Produce source addresses.
+    Address expectedAddr = materializeRValue(expected, loc);
+    Address desiredAddr = materializeRValue(desired, loc);
+    mlir::Value exchanged = emitAtomicCompareExchangeLibCall(
+        expectedAddr, desiredAddr, success, failure);
+    RValue previous = convertAtomicTempToRValue(
+        expectedAddr, AggValueSlot::ignored(), sourceLoc, /*asValue=*/false);
+    return {previous, exchanged};
+  }
+
   // If we've got a scalar value of the right size, try to avoid going
   // through memory.
   mlir::Value expectedVal = convertRValueToInt(expected, loc, /*cmpxchg=*/true);
@@ -1834,8 +1934,9 @@ void CIRGenFunction::emitAtomicStore(RValue rvalue, LValue dest,
 
     // Check whether we should use a library call.
     if (atomics.shouldUseLibCall()) {
-      assert(!cir::MissingFeatures::atomicUseLibCall());
-      cgm.errorNYI(loc, "emitAtomicStore: atomic store with library call");
+      // Produce a source address.
+      Address srcAddr = atomics.materializeRValue(rvalue, loc);
+      atomics.emitAtomicStoreLibCall(srcAddr, order);
       return;
     }
 
@@ -1878,13 +1979,6 @@ CIRGenFunction::AtomicUpdateResult CIRGenFunction::emitAtomicReadModifyWrite(
   QualType valueTy = atomics.getValueType();
   assert(atomics.getEvaluationKind() == cir::TEK_Scalar &&
          "Only scalars can be updated in place");
-
-  if (atomics.shouldUseLibCall()) {
-    assert(!cir::MissingFeatures::atomicUseLibCall());
-    cgm.errorNYI(sourceLoc, "emitAtomicReadModifyWrite: atomic lib call");
-    mlir::Value undef = getUndefRValue(valueTy).getValue();
-    return {undef, undef};
-  }
 
   mlir::Value initial =
       atomics
