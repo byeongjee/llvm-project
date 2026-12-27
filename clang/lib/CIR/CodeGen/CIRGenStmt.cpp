@@ -11,6 +11,7 @@
 //===----------------------------------------------------------------------===//
 
 #include "CIRGenBuilder.h"
+#include "CIRGenCleanup.h"
 #include "CIRGenFunction.h"
 
 #include "mlir/IR/Builders.h"
@@ -793,11 +794,20 @@ mlir::LogicalResult CIRGenFunction::emitGotoStmt(const clang::GotoStmt &s) {
 
 mlir::LogicalResult
 CIRGenFunction::emitIndirectGotoStmt(const IndirectGotoStmt &s) {
-  // An indirect goto with an active cleanup may leave its scope.  Determining
-  // whether its dynamic destination requires cleanup is not implemented.
-  if (ehStack.hasNormalCleanups()) {
-    cgm.errorNYI(s.getSourceRange(), "indirect goto with active cleanup");
-    return mlir::success();
+  // Like in classic codegen, an indirect goto doesn't run any cleanups, since
+  // its destination is unknown.  Sema rejects it if it might leave the scope of
+  // a variable with a non-trivial cleanup, but not if it might leave the scope
+  // of a variable-length array: that only delays the release of stack memory
+  // until the function returns.  Cleanups of temporaries, which are active in a
+  // statement expression, are not diagnosed by Sema and not implemented here.
+  for (EHScopeStack::iterator it = ehStack.begin(), end = ehStack.end();
+       it != end; ++it) {
+    auto *cleanupScope = dyn_cast<EHCleanupScope>(&*it);
+    if (cleanupScope && cleanupScope->isNormalCleanup() &&
+        !cleanupScope->getCleanup()->isRedundantBeforeReturn()) {
+      cgm.errorNYI(s.getSourceRange(), "indirect goto with active cleanup");
+      return mlir::success();
+    }
   }
 
   mlir::Value val = emitScalarExpr(s.getTarget());
