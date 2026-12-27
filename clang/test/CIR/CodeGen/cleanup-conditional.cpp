@@ -1629,3 +1629,45 @@ void init_capture(bool b) {
 // CIR-NEXT:      %[[IS_ACTIVE:.*]] = cir.load {{.*}} %[[ACTIVE]] : !cir.ptr<!cir.bool>, !cir.bool
 // CIR-NEXT:      cir.if %[[IS_ACTIVE]] {
 // CIR-NEXT:        cir.call @_ZN3ObjD1Ev(%[[O]])
+
+struct Cond { Cond(); ~Cond(); bool ok(); };
+
+// A conditional operator that is the condition of another one evaluates its
+// arms conditionally as well.
+int condition_arm(bool a, bool b, int x, int y) {
+  return (a ? Cond().ok() : !b) ? x : y;
+}
+
+// CIR-LABEL: cir.func {{.*}} @_Z13condition_armbbii(
+// CIR:         %[[TMP:.*]] = cir.alloca "ref.tmp0" {{.*}} : !cir.ptr<!rec_Cond>
+// CIR:         %[[ACTIVE:.*]] = cir.alloca "cleanup.cond" {{.*}} : !cir.ptr<!cir.bool>
+// CIR:         cir.cleanup.scope {
+// CIR:           %[[FALSE:.*]] = cir.const #false
+// CIR:           cir.store %[[FALSE]], %[[ACTIVE]] : !cir.bool, !cir.ptr<!cir.bool>
+// CIR:           %[[COND:.*]] = cir.ternary(%{{.*}}, true {
+// CIR:             cir.call @_ZN4CondC1Ev(%[[TMP]])
+// CIR:             %[[TRUE:.*]] = cir.const #true
+// CIR:             cir.store %[[TRUE]], %[[ACTIVE]] : !cir.bool, !cir.ptr<!cir.bool>
+// CIR:             %[[OK:.*]] = cir.call @_ZN4Cond2okEv(%[[TMP]])
+// CIR:             cir.yield %[[OK]] : !cir.bool
+// CIR:           }, false {
+// CIR:           cir.ternary(%[[COND]], true {
+// CIR:         } cleanup normal {
+// CIR:           %[[IS_ACTIVE:.*]] = cir.load {{.*}} %[[ACTIVE]]
+// CIR:           cir.if %[[IS_ACTIVE]] {
+// CIR:             cir.call @_ZN4CondD1Ev(%[[TMP]])
+
+// LLVM-LABEL: define {{.*}} i32 @_Z13condition_armbbii(
+// LLVMCIR:      store i8 0, ptr %[[ACTIVE:.*]], align 1
+// OGCG:         store i1 false, ptr %[[ACTIVE:.*]], align 1
+// LLVM:         br i1 %{{.*}}, label %[[TRUE_BR:.*]], label %{{.*}}
+// LLVM:       [[TRUE_BR]]:
+// LLVM:         call void @_ZN4CondC1Ev(ptr {{.*}} %[[TMP:.*]])
+// LLVMCIR:      store i8 1, ptr %[[ACTIVE]], align 1
+// OGCG:         store i1 true, ptr %[[ACTIVE]], align 1
+// LLVM:         call {{.*}} i1 @_ZN4Cond2okEv(ptr {{.*}} %[[TMP]])
+// LLVMCIR:      load i8, ptr %[[ACTIVE]], align 1
+// OGCG:         load i1, ptr %[[ACTIVE]], align 1
+// LLVM:         br i1 %{{.*}}, label %[[DTOR:.*]], label %{{.*}}
+// LLVM:       [[DTOR]]:
+// LLVM:         call void @_ZN4CondD1Ev(ptr {{.*}} %[[TMP]])

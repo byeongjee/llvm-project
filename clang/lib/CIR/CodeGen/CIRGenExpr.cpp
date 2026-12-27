@@ -3047,29 +3047,6 @@ mlir::Value CIRGenFunction::emitOpOnBoolExpr(mlir::Location loc,
   //  cir.ternary(!x, t, f) -> cir.ternary(x, f, t)
   assert(!cir::MissingFeatures::shouldReverseUnaryCondOnBoolExpr());
 
-  if (const ConditionalOperator *condOp = dyn_cast<ConditionalOperator>(cond)) {
-    Expr *trueExpr = condOp->getTrueExpr();
-    Expr *falseExpr = condOp->getFalseExpr();
-    mlir::Value condV = emitOpOnBoolExpr(loc, condOp->getCond());
-
-    mlir::Value ternaryOpRes =
-        cir::TernaryOp::create(
-            builder, loc, condV, /*thenBuilder=*/
-            [this, trueExpr](mlir::OpBuilder &b, mlir::Location loc) {
-              mlir::Value lhs = emitScalarExpr(trueExpr);
-              cir::YieldOp::create(b, loc, lhs);
-            },
-            /*elseBuilder=*/
-            [this, falseExpr](mlir::OpBuilder &b, mlir::Location loc) {
-              mlir::Value rhs = emitScalarExpr(falseExpr);
-              cir::YieldOp::create(b, loc, rhs);
-            })
-            .getResult();
-
-    return emitScalarConversion(ternaryOpRes, condOp->getType(),
-                                getContext().BoolTy, condOp->getExprLoc());
-  }
-
   if (isa<CXXThrowExpr>(cond)) {
     cgm.errorNYI("NYI");
     return createDummyValue(loc, cond->getType());

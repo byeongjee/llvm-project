@@ -985,3 +985,25 @@ void test_agg_arg_throw(bool c) {
 // LLVM:   br label %[[END:.*]]
 // LLVM: [[END]]:
 // LLVM:   call void @_Z4take3Agg(
+
+// A throwing arm of a conditional that is itself a condition.
+int test_condition_throw(bool a, bool b, int x, int y) {
+  return (a ? throw 1 : !b) ? x : y;
+}
+
+// CIR-LABEL: cir.func{{.*}} @_Z20test_condition_throwbbii(
+// CIR:   %[[COND:.*]] = cir.ternary(%{{.*}}, true {
+// CIR:     cir.throw %{{.*}} : !cir.ptr<!s32i>, @_ZTIi
+// CIR:     cir.unreachable
+// CIR:   }, false {
+// CIR:     cir.yield %{{.*}} : !cir.bool
+// CIR:   cir.ternary(%[[COND]], true {
+
+// LLVM-LABEL: define{{.*}} i32 @_Z20test_condition_throwbbii(
+// LLVM:   br i1 %{{.*}}, label %[[TRUE_BB:.*]], label %[[FALSE_BB:.*]]
+// LLVM: [[TRUE_BB]]:
+// LLVM:   call void @__cxa_throw(ptr %{{.*}}, ptr @_ZTIi
+// LLVM:   unreachable
+// LLVM: [[FALSE_BB]]:
+// LLVM:   br i1 %{{.*}}, label
+// LLVM:   ret i32
