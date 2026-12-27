@@ -638,115 +638,11 @@ public:
 
   mlir::Value emitFixedPointIncDec(const UnaryOperator *e, mlir::Value value,
                                    QualType type);
-  mlir::Value emitScalarPrePostIncDec(const UnaryOperator *e, LValue lv) {
-    assert(!cir::MissingFeatures::openMPLastprivateConditional());
 
-    QualType type = e->getSubExpr()->getType();
-
-    mlir::Value value;
-    mlir::Value input;
-
-    if (const AtomicType *atomicTy = type->getAs<AtomicType>()) {
-      QualType valType = atomicTy->getValueType();
-      mlir::Location loc = cgf.getLoc(e->getSourceRange());
-      bool isInc = e->isIncrementOp();
-      bool isPre = e->isPrefix();
-
-      // Increment of a bool-like value is always true.
-      if (isInc && valType->hasBooleanConversionSemantics()) {
-        // Atomic operations require an integer type; reinterpret the bool
-        // pointer as a pointer to its underlying storage integer type.
-        cir::IntType intTy = builder.getBoolMemoryTy();
-        mlir::Value one = builder.getConstInt(loc, intTy, 1);
-        Address intAddr = lv.getAddress().withElementType(builder, intTy);
-
-        if (isPre) {
-          // Pre-increment: atomically store true, return true.
-          cir::StoreOp store = builder.createStore(loc, one, intAddr);
-          store.setMemOrder(cir::MemOrder::SequentiallyConsistent);
-          if (lv.isVolatileQualified())
-            store.setIsVolatile(true);
-          return builder.getTrue(loc);
-        }
-        // Post-increment: atomically exchange with true, return old value.
-        auto xchg = cir::AtomicXchgOp::create(
-            builder, loc, intAddr.getPointer(), one,
-            cir::MemOrder::SequentiallyConsistent, cir::SyncScopeKind::System,
-            builder.getAlignmentAttr(intAddr.getAlignment()),
-            lv.isVolatileQualified());
-        return builder.createCast(cir::CastKind::int_to_bool, xchg.getResult(),
-                                  builder.getBoolTy());
-      }
-
-      // Decrement of a bool-like value is not implemented yet.
-      // See https://github.com/llvm/llvm-project/issues/247673.
-      if (!isInc && valType->hasBooleanConversionSemantics()) {
-        cgf.cgm.errorNYI(e->getSourceRange(),
-                         "atomic decrement of a bool-like value");
-        // Return a well-typed value so that callers which store the result do
-        // not dereference a null mlir::Value after the diagnostic.
-        return builder.getFalse(loc);
-      }
-
-      // Special case for atomic increment / decrement on integers, emit
-      // atomicrmw instructions.  We skip this if we want to be doing overflow
-      // checking, and fall into the slow path with the atomic cmpxchg loop.
-      if (valType->isIntegerType() &&
-          !(valType->isUnsignedIntegerType() &&
-            cgf.sanOpts.has(SanitizerKind::UnsignedIntegerOverflow)) &&
-          cgf.getLangOpts().getSignedOverflowBehavior() !=
-              LangOptions::SOB_Trapping) {
-        mlir::Type intTy = cgf.convertType(valType);
-        mlir::Value one = builder.getConstInt(loc, intTy, 1);
-        cir::AtomicFetchKind kind =
-            isInc ? cir::AtomicFetchKind::Add : cir::AtomicFetchKind::Sub;
-        auto rmw = cir::AtomicFetchOp::create(
-            builder, loc, lv.getPointer(), one, kind,
-            cir::MemOrder::SequentiallyConsistent, cir::SyncScopeKind::System,
-            builder.getAlignmentAttr(lv.getAlignment()),
-            lv.isVolatileQualified(), /*fetch_first=*/true);
-        mlir::Value oldVal = rmw->getResult(0);
-        // Prefix returns new value; postfix returns old value.
-        return isPre ? emitIntIncOrDec(e, oldVal) : oldVal;
-      }
-
-      // Special case for atomic increment/decrement on floats.
-      // Bail out non-power-of-2-sized floating point types (e.g., x86_fp80).
-      if (valType->isFloatingType()) {
-        mlir::Type fpTy = cgf.convertType(valType);
-        auto fpType = mlir::cast<cir::FPTypeInterface>(fpTy);
-        // Bail on non-power-of-2 types (e.g., x86_fp80 is 80 bits).
-        if (llvm::has_single_bit(fpType.getWidth())) {
-          CIRGenFunction::CIRGenFPOptionsRAII FPOptsRAII(cgf, e);
-          mlir::Value amt = builder.getConstFP(
-              loc, fpTy, llvm::APFloat(fpType.getFloatSemantics(), 1));
-          cir::AtomicFetchKind kind =
-              isInc ? cir::AtomicFetchKind::Add : cir::AtomicFetchKind::Sub;
-          auto rmw = cir::AtomicFetchOp::create(
-              builder, loc, lv.getPointer(), amt, kind,
-              cir::MemOrder::SequentiallyConsistent, cir::SyncScopeKind::System,
-              builder.getAlignmentAttr(lv.getAlignment()),
-              lv.isVolatileQualified(), /*fetch_first=*/true);
-          mlir::Value oldVal = rmw->getResult(0);
-          if (isPre)
-            return isInc ? builder.createFAdd(loc, oldVal, amt)
-                         : builder.createFSub(loc, oldVal, amt);
-          return oldVal;
-        } else {
-          cgf.cgm.errorNYI(e->getSourceRange(),
-                           "Atomic inc/dec of non-power-of-2 float");
-        }
-      }
-
-      // Otherwise we need a loop on compare-exchange.
-      cgf.cgm.errorNYI(e->getSourceRange(), "Atomic inc/dec");
-      value = cgf.emitLoadOfLValue(lv, e->getExprLoc()).getValue();
-      input = value;
-    } else {
-      value = cgf.emitLoadOfLValue(lv, e->getExprLoc()).getValue();
-      input = value;
-    }
-
+  /// Compute the value of an object of the non-atomic type \p type after the
+  /// increment or decrement \p e, given its current value.
+  mlir::Value emitIncDecOfValue(const UnaryOperator *e, mlir::Value value,
+                                QualType type) {
     // NOTE: When possible, more frequent cases are handled first.
 
     // Special case of integer increment that we have to check first: bool++.
@@ -793,7 +689,7 @@ public:
         value = emitIncDecConsiderOverflowBehavior(e, value);
       } else {
         // NOTE(CIR): clang calls CreateAdd but folds this to a unary op
-        value = emitIntIncOrDec(e, input, /*nsw=*/false);
+        value = emitIntIncOrDec(e, value, /*nsw=*/false);
       }
     } else if (const PointerType *ptr = type->getAs<PointerType>()) {
       QualType type = ptr->getPointeeType();
@@ -821,14 +717,14 @@ public:
       }
     } else if (type->isVectorType()) {
       if (type->hasIntegerRepresentation()) {
-        value = emitIntIncOrDec(e, input, /*nsw=*/false);
+        value = emitIntIncOrDec(e, value, /*nsw=*/false);
       } else {
         CIRGenFunction::CIRGenFPOptionsRAII FPOptsRAII(cgf, e);
-        value = emitFloatIncOrDec(e, input);
+        value = emitFloatIncOrDec(e, value);
       }
     } else if (type->isRealFloatingType()) {
       CIRGenFunction::CIRGenFPOptionsRAII FPOptsRAII(cgf, e);
-      value = emitFloatIncOrDec(e, input);
+      value = emitFloatIncOrDec(e, value);
     } else if (type->isFixedPointType()) {
       value = emitFixedPointIncDec(e, value, type);
     } else {
@@ -836,6 +732,111 @@ public:
       cgf.cgm.errorNYI(e->getSourceRange(), "Unary inc/dec ObjectiveC pointer");
       return {};
     }
+    return value;
+  }
+
+  mlir::Value emitScalarPrePostIncDec(const UnaryOperator *e, LValue lv) {
+    assert(!cir::MissingFeatures::openMPLastprivateConditional());
+
+    QualType type = e->getSubExpr()->getType();
+
+    if (const AtomicType *atomicTy = type->getAs<AtomicType>()) {
+      QualType valType = atomicTy->getValueType();
+      mlir::Location loc = cgf.getLoc(e->getSourceRange());
+      bool isInc = e->isIncrementOp();
+      bool isPre = e->isPrefix();
+
+      // Increment of a bool-like value is always true.
+      if (isInc && valType->hasBooleanConversionSemantics()) {
+        // Atomic operations require an integer type; reinterpret the bool
+        // pointer as a pointer to its underlying storage integer type.
+        cir::IntType intTy = builder.getBoolMemoryTy();
+        mlir::Value one = builder.getConstInt(loc, intTy, 1);
+        Address intAddr = lv.getAddress().withElementType(builder, intTy);
+
+        if (isPre) {
+          // Pre-increment: atomically store true, return true.
+          cir::StoreOp store = builder.createStore(loc, one, intAddr);
+          store.setMemOrder(cir::MemOrder::SequentiallyConsistent);
+          if (lv.isVolatileQualified())
+            store.setIsVolatile(true);
+          return builder.getTrue(loc);
+        }
+        // Post-increment: atomically exchange with true, return old value.
+        auto xchg = cir::AtomicXchgOp::create(
+            builder, loc, intAddr.getPointer(), one,
+            cir::MemOrder::SequentiallyConsistent, cir::SyncScopeKind::System,
+            builder.getAlignmentAttr(intAddr.getAlignment()),
+            lv.isVolatileQualified());
+        return builder.createCast(cir::CastKind::int_to_bool, xchg.getResult(),
+                                  builder.getBoolTy());
+      }
+
+      // Special case for atomic increment / decrement on integers, emit
+      // atomicrmw instructions.  We skip this if we want to be doing overflow
+      // checking, and fall into the slow path with the atomic cmpxchg loop.
+      if (valType->isIntegerType() &&
+          !valType->hasBooleanConversionSemantics() &&
+          !(valType->isUnsignedIntegerType() &&
+            cgf.sanOpts.has(SanitizerKind::UnsignedIntegerOverflow)) &&
+          cgf.getLangOpts().getSignedOverflowBehavior() !=
+              LangOptions::SOB_Trapping) {
+        mlir::Type intTy = cgf.convertType(valType);
+        mlir::Value one = builder.getConstInt(loc, intTy, 1);
+        cir::AtomicFetchKind kind =
+            isInc ? cir::AtomicFetchKind::Add : cir::AtomicFetchKind::Sub;
+        auto rmw = cir::AtomicFetchOp::create(
+            builder, loc, lv.getPointer(), one, kind,
+            cir::MemOrder::SequentiallyConsistent, cir::SyncScopeKind::System,
+            builder.getAlignmentAttr(lv.getAlignment()),
+            lv.isVolatileQualified(), /*fetch_first=*/true);
+        mlir::Value oldVal = rmw->getResult(0);
+        // Prefix returns new value; postfix returns old value.
+        return isPre ? emitIntIncOrDec(e, oldVal) : oldVal;
+      }
+
+      // Special case for atomic increment/decrement on floats.
+      // Bail out non-power-of-2-sized floating point types (e.g., x86_fp80).
+      if (valType->isFloatingType()) {
+        mlir::Type fpTy = cgf.convertType(valType);
+        auto fpType = mlir::cast<cir::FPTypeInterface>(fpTy);
+        // Bail on non-power-of-2 types (e.g., x86_fp80 is 80 bits).
+        if (llvm::has_single_bit(fpType.getWidth())) {
+          CIRGenFunction::CIRGenFPOptionsRAII FPOptsRAII(cgf, e);
+          mlir::Value amt = builder.getConstFP(
+              loc, fpTy, llvm::APFloat(fpType.getFloatSemantics(), 1));
+          cir::AtomicFetchKind kind =
+              isInc ? cir::AtomicFetchKind::Add : cir::AtomicFetchKind::Sub;
+          auto rmw = cir::AtomicFetchOp::create(
+              builder, loc, lv.getPointer(), amt, kind,
+              cir::MemOrder::SequentiallyConsistent, cir::SyncScopeKind::System,
+              builder.getAlignmentAttr(lv.getAlignment()),
+              lv.isVolatileQualified(), /*fetch_first=*/true);
+          mlir::Value oldVal = rmw->getResult(0);
+          if (isPre)
+            return isInc ? builder.createFAdd(loc, oldVal, amt)
+                         : builder.createFSub(loc, oldVal, amt);
+          return oldVal;
+        }
+      }
+
+      if (valType->isUnsignedIntegerType() &&
+          !valType->hasBooleanConversionSemantics() &&
+          cgf.sanOpts.has(SanitizerKind::UnsignedIntegerOverflow))
+        cgf.cgm.errorNYI(e->getSourceRange(),
+                         "atomic inc/dec: unsigned int overflow sanitizer");
+
+      // Otherwise we need a loop on compare-exchange.
+      CIRGenFunction::AtomicUpdateResult result = cgf.emitAtomicReadModifyWrite(
+          lv, e->getExprLoc(),
+          [&](mlir::Value old) { return emitIncDecOfValue(e, old, valType); });
+      return isPre ? result.newValue : result.oldValue;
+    }
+
+    mlir::Value input = cgf.emitLoadOfLValue(lv, e->getExprLoc()).getValue();
+    mlir::Value value = emitIncDecOfValue(e, input, type);
+    if (!value)
+      return {};
 
     CIRGenFunction::SourceLocRAIIObject sourceloc{cgf, e->getSourceRange()};
 
