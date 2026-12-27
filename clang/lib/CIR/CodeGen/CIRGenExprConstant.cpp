@@ -38,11 +38,22 @@
 using namespace clang;
 using namespace clang::CIRGen;
 
+/// Whether \p init provides elements for a member of type \p memberTy that is
+/// a flexible array.
+static bool initializesFlexibleArray(mlir::Type memberTy,
+                                     mlir::Attribute init) {
+  auto arrayTy = mlir::dyn_cast<cir::ArrayType>(memberTy);
+  return arrayTy && arrayTy.getSize() == 0 &&
+         mlir::cast<mlir::TypedAttr>(init).getType() != memberTy;
+}
+
 /// Collects the initializer elements for the members of \p recordTy that are
 /// stored, in order, taking a zero initializer for any member left unset.
 /// \p elements is indexed by member, which is not the same as being indexed by
 /// stored element. A zero-width bit-field owns no bytes and so takes no
-/// element at all.  Fails if a member has no zero initializer.
+/// element at all.  The initializer of a flexible array member covers the tail
+/// padding of the record, so nothing is stored after it.  Fails if a member has
+/// no zero initializer.
 static bool
 collectStoredInitializers(CIRGenBuilderTy &builder, cir::RecordType recordTy,
                           llvm::ArrayRef<mlir::Attribute> elements,
@@ -57,6 +68,8 @@ collectStoredInitializers(CIRGenBuilderTy &builder, cir::RecordType recordTy,
         return false;
     }
     stored.push_back(elt);
+    if (initializesFlexibleArray(memberTy, elt))
+      break;
   }
   return true;
 }
@@ -466,8 +479,16 @@ mlir::Attribute buildRecordHelper(ConstantEmitter &emitter,
   if (!collectStoredInitializers(builder, recordTy, elements, storedElements))
     return {};
 
-  return builder.getConstRecordOrZeroAttr(builder.getArrayAttr(storedElements),
-                                          recordTy);
+  mlir::ArrayAttr storedMembers = builder.getArrayAttr(storedElements);
+  // A zero of the record type does not cover the elements of the flexible
+  // array.
+  if (llvm::any_of(llvm::zip_equal(recordTy.getMembers(), elements),
+                   [](auto memberAndInit) {
+                     auto [memberTy, init] = memberAndInit;
+                     return init && initializesFlexibleArray(memberTy, init);
+                   }))
+    return cir::ConstRecordAttr::get(recordTy, storedMembers);
+  return builder.getConstRecordOrZeroAttr(storedMembers, recordTy);
 }
 
 mlir::Attribute buildRecord(ConstantEmitter &emitter, InitListExpr *ile,

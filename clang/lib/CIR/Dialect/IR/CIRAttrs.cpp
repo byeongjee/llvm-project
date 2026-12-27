@@ -287,9 +287,27 @@ ConstRecordAttr::verify(function_ref<InFlightDiagnostic()> emitError,
   // bit-field's bits are packed into the element of the member that owns its
   // access unit, and a zero-width bit-field has no bits to store at all.
   llvm::SmallVector<mlir::Type> storedMembers;
-  for (mlir::Type memberTy : sTy.getMembers())
-    if (cir::memberOwnsBytes(memberTy))
-      storedMembers.push_back(cir::memberStorageType(memberTy));
+  llvm::SmallVector<cir::RecordMemberKind> storedKinds;
+  for (auto [memberTy, kind] :
+       llvm::zip_equal(sTy.getMembers(), sTy.getMemberKinds())) {
+    if (!cir::memberOwnsBytes(memberTy))
+      continue;
+    storedMembers.push_back(cir::memberStorageType(memberTy));
+    storedKinds.push_back(kind);
+  }
+
+  // The initializer of a flexible array member covers the tail padding of the
+  // record, so it takes the place of the padding members after it.
+  size_t numElements = members.size();
+  if (numElements > 0 && numElements < storedMembers.size() &&
+      isValidFlexibleArrayInit(
+          storedMembers[numElements - 1],
+          mlir::cast<mlir::TypedAttr>(members[numElements - 1]).getType()) &&
+      llvm::all_of(llvm::drop_begin(storedKinds, numElements),
+                   [](cir::RecordMemberKind kind) {
+                     return kind == cir::RecordMemberKind::Pad;
+                   }))
+    storedMembers.truncate(numElements);
 
   if (storedMembers.size() != members.size())
     return emitError() << "number of elements must match";

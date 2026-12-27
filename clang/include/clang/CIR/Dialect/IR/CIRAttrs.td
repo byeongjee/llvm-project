@@ -566,7 +566,9 @@ def CIR_ConstRecordAttr : CIR_ValueLikeAttr<"ConstRecord", "const_record"> {
     member of a struct type or a member of a union type is a zero-length array,
     the `ConstRecordAttr` may initialize it with a larger array of the same
     element type. This is necessary to support global and static storage
-    duration variables that use the flexible array member functionality.
+    duration variables that use the flexible array member functionality. Such an
+    initializer covers the tail padding of the struct, so padding members that
+    follow the zero-length array have no element in the constant.
 
     Example:
     ```
