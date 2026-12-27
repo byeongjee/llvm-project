@@ -1316,8 +1316,10 @@ def CIR_GlobalOffsetAttr : CIR_ValueLikeAttr<"GlobalOffset", "global_offset"> {
   let description = [{
     Get the constant address that is `offset` bytes away from the address of
     global `symbol`. Like `#cir.global_view`, it provides a way to access
-    globals from other globals and always produces a pointer, and the type of
-    the referenced symbol may differ from the type of the attribute.
+    globals from other globals, and the type of the referenced symbol may differ
+    from the type of the attribute. The type of the attribute may also be an
+    integer type, in which case the attribute represents the address converted
+    to an integer.
 
     Whereas `#cir.global_view` navigates the type of the symbol using
     subelement indices, this attribute describes a flat displacement in bytes.
