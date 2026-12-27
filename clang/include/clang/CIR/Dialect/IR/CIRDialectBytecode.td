@@ -640,8 +640,16 @@ def RecordLayoutAttr : CheckedDialectAttribute<(attr
   VarInt:$record_align,
   VarInt:$unadjusted_align,
   Bool:$transparent_union,
-  Bool:$flexible_array_member
-)>;
+  Bool:$flexible_array_member,
+  Array<List<VarInt>>:$atomic_members
+)> {
+  let cBuilder = "$_resultType::getChecked(" #
+                 "[&]() { return reader.emitError(); }, context, " #
+                 "arg_passing_kind, has_trivial_dtor, record_align, " #
+                 "unadjusted_align, transparent_union, " #
+                 "flexible_array_member, " #
+                 "llvm::ArrayRef<uint64_t>(atomic_members))";
+}
 
 def ThreadLocalGlobalWrapperInitAttr : DialectAttribute<(attr
   Attr<"mlir::StringAttr">:$wrapper_name,

@@ -286,15 +286,25 @@ struct CIRRecordLowering final {
     fieldKinds.push_back(memberKind);
   }
 
+  /// Records that the member added last is declared atomic if \p field is.
+  /// The member's CIR type is that of the value the atomic object holds, so it
+  /// does not show this.
+  void noteAtomicMember(const FieldDecl *field) {
+    if (astContext.getBaseElementType(field->getType())->isAtomicType())
+      atomicMembers.push_back(fieldTypes.size() - 1);
+  }
+
   void clearFields() {
     fieldTypes.clear();
     fieldKinds.clear();
+    atomicMembers.clear();
   }
 
   llvm::ArrayRef<mlir::Type> getFieldTypes() const { return fieldTypes; }
   llvm::ArrayRef<cir::RecordMemberKind> getFieldKinds() const {
     return fieldKinds;
   }
+  llvm::ArrayRef<uint64_t> getAtomicMembers() const { return atomicMembers; }
 
   CIRGenTypes &cirGenTypes;
   CIRGenBuilderTy &builder;
@@ -324,6 +334,8 @@ private:
   // fieldTypes.
   llvm::SmallVector<mlir::Type, 16> fieldTypes;
   llvm::SmallVector<cir::RecordMemberKind> fieldKinds;
+  // The indices of the output fields that are declared atomic.
+  llvm::SmallVector<uint64_t> atomicMembers;
 
   CIRRecordLowering(const CIRRecordLowering &) = delete;
   void operator=(const CIRRecordLowering &) = delete;
@@ -413,9 +425,12 @@ void CIRRecordLowering::fillOutputFields() {
     if (member.data)
       addField(member.data, member.memberKind);
     if (member.kind == MemberInfo::InfoKind::Field) {
-      if (member.fieldDecl)
+      if (member.fieldDecl) {
         fieldIdxMap[member.fieldDecl->getCanonicalDecl()] =
             fieldTypes.size() - 1;
+        if (member.data)
+          noteAtomicMember(member.fieldDecl);
+      }
       // A bit-field carries no member of its own. It is numbered as the access
       // unit ahead of it, whose storage it is read and written through.
       if (!member.data) {
@@ -889,6 +904,7 @@ CIRGenTypes::computeRecordLayout(const RecordDecl *rd, cir::RecordType *ty) {
   // a null mlir::Type into the members vector and trip the !empty() assertion
   // in fillOutputFields.
   cir::RecordType baseTy;
+  llvm::SmallVector<uint64_t> baseAtomicMembers;
   if (llvm::isa<CXXRecordDecl>(rd)) {
     baseTy = *ty;
     // A record needs a distinct base-subobject type when its tail padding can
@@ -905,6 +921,7 @@ CIRGenTypes::computeRecordLayout(const RecordDecl *rd, cir::RecordType *ty) {
       baseTy = builder.getCompleteNamedRecordType(
           baseLowering.getFieldTypes(), baseLowering.packed, baseIdentifier,
           baseLowering.getFieldKinds());
+      llvm::append_range(baseAtomicMembers, baseLowering.getAtomicMembers());
       // TODO(cir): add something like addRecordTypeName
 
       // BaseTy and Ty must agree on their packedness for getCIRFieldNo to work
@@ -956,13 +973,15 @@ CIRGenTypes::computeRecordLayout(const RecordDecl *rd, cir::RecordType *ty) {
     bool hasFlexibleArrayMember = rd->hasFlexibleArrayMember();
 
     auto addLayout = [&](mlir::StringAttr name, uint64_t align,
-                         uint64_t unadjusted) {
+                         uint64_t unadjusted,
+                         llvm::ArrayRef<uint64_t> atomicMembers) {
       cgm.addRecordLayout(name, cir::RecordLayoutAttr::get(
                                     mlirCtx, apk, hasTrivialDestructor, align,
                                     unadjusted, isTransparentUnion,
-                                    hasFlexibleArrayMember));
+                                    hasFlexibleArrayMember, atomicMembers));
     };
-    addLayout(ty->getName(), recordAlignInBytes, unadjustedAlignInBytes);
+    addLayout(ty->getName(), recordAlignInBytes, unadjustedAlignInBytes,
+              lowering.getAtomicMembers());
 
     // The base subobject is a separate named type. Record the non-virtual
     // alignment for it, and keep the unadjusted alignment within that
@@ -971,7 +990,7 @@ CIRGenTypes::computeRecordLayout(const RecordDecl *rd, cir::RecordType *ty) {
     if (baseTy && baseTy != *ty) {
       uint64_t baseAlign = astLayout.getNonVirtualAlignment().getQuantity();
       uint64_t baseUnadjusted = std::min(unadjustedAlignInBytes, baseAlign);
-      addLayout(baseTy.getName(), baseAlign, baseUnadjusted);
+      addLayout(baseTy.getName(), baseAlign, baseUnadjusted, baseAtomicMembers);
     }
   }
 
@@ -1072,6 +1091,7 @@ void CIRRecordLowering::lowerUnion(bool nonVirtualBaseType) {
 
     fieldIdxMap[field->getCanonicalDecl()] = 0;
     addField(fieldType, fieldKind);
+    noteAtomicMember(field);
   }
 
   // Compute zero-initializable status.
@@ -1126,8 +1146,13 @@ void CIRRecordLowering::lowerUnion(bool nonVirtualBaseType) {
         /*holdsData=*/cir::anyMemberHoldsDataForABI(getFieldKinds()),
         /*isNamedBitField=*/llvm::any_of(getFieldKinds(),
                                          cir::isNamedBitField));
+    // The stand-in is atomic if any variant is, as an ABI reads every variant
+    // of a union from the same bytes.
+    const bool hasAtomicVariant = !getAtomicMembers().empty();
     clearFields();
     addField(storageType, storageKind);
+    if (hasAtomicVariant)
+      atomicMembers.push_back(0);
     CharUnits padding = layoutSize - getSize(storageType);
     if (!padding.isZero())
       addField(getByteArrayType(padding), cir::RecordMemberKind::Pad);

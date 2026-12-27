@@ -206,6 +206,12 @@ def CIR_RecordLayoutAttr : CIR_Attr<"RecordLayout", "record_layout", [
       which is also set when the last field is a record that has one.  A
       zero-length array is not a flexible array member.  False, the default,
       is omitted from the printed form.
+    - `atomic_members`: the indices, in increasing order, of the members
+      declared `_Atomic` or as an array of `_Atomic` elements.  The CIR type of
+      an atomic object is that of its value, so the member types cannot show
+      this, while an ABI may pass a record differently because of it.  A member
+      that is a record with atomic members of its own is not listed.  An empty
+      list, the default, is omitted from the printed form.
 
     Example:
     ```
@@ -230,7 +236,8 @@ def CIR_RecordLayoutAttr : CIR_Attr<"RecordLayout", "record_layout", [
     "uint64_t":$record_align,
     "uint64_t":$unadjusted_align,
     DefaultValuedParameter<"bool", "false">:$transparent_union,
-    DefaultValuedParameter<"bool", "false">:$flexible_array_member
+    DefaultValuedParameter<"bool", "false">:$flexible_array_member,
+    OptionalArrayRefParameter<"uint64_t">:$atomic_members
   );
 
   let builders = [
@@ -240,7 +247,8 @@ def CIR_RecordLayoutAttr : CIR_Attr<"RecordLayout", "record_layout", [
       return $_get($_ctxt, arg_passing_kind, has_trivial_dtor, record_align,
                    /*unadjusted_align=*/record_align,
                    /*transparent_union=*/false,
-                   /*flexible_array_member=*/false);
+                   /*flexible_array_member=*/false,
+                   /*atomic_members=*/llvm::ArrayRef<uint64_t>{});
     }]>
   ];
 

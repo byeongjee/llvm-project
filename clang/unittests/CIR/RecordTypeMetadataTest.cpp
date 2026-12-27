@@ -71,9 +71,23 @@ TEST_F(RecordLayoutAttrTest, UnadjustedAlignDistinct) {
   auto attr = RecordLayoutAttr::get(&context, ArgPassingKind::CanPassInRegs,
                                     true, 16, /*unadjusted_align=*/4,
                                     /*transparent_union=*/false,
-                                    /*flexible_array_member=*/false);
+                                    /*flexible_array_member=*/false,
+                                    /*atomic_members=*/{});
   EXPECT_EQ(attr.getRecordAlign(), 16u);
   EXPECT_EQ(attr.getUnadjustedAlign(), 4u);
+}
+
+TEST_F(RecordLayoutAttrTest, AtomicMembers) {
+  auto attr = RecordLayoutAttr::get(&context, ArgPassingKind::CanPassInRegs,
+                                    true, 16, /*unadjusted_align=*/16,
+                                    /*transparent_union=*/false,
+                                    /*flexible_array_member=*/false,
+                                    /*atomic_members=*/{0, 2});
+  EXPECT_EQ(attr.getAtomicMembers(), llvm::ArrayRef<uint64_t>({0, 2}));
+
+  auto defaulted =
+      RecordLayoutAttr::get(&context, ArgPassingKind::CanPassInRegs, true, 16);
+  EXPECT_TRUE(defaulted.getAtomicMembers().empty());
 }
 
 TEST_F(RecordLayoutAttrTest, RecordTypeUnchanged) {

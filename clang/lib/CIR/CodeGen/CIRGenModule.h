@@ -190,6 +190,9 @@ private:
   void createOpenMPRuntime();
   void setOpenCLVersionAttr(llvm::StringRef attrName, unsigned version);
 
+  /// Add the attribute that marks a parameter or result of type \p ty as
+  /// atomic, if it is.
+  void addAtomicAlignAttr(clang::QualType ty, mlir::NamedAttrList &attrs);
   /// A helper for constructAttributeList that handles return attributes.
   void constructFunctionReturnAttributes(const CIRGenFunctionInfo &info,
                                          const Decl *targetDecl, bool isThunk,

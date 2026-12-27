@@ -16,7 +16,13 @@ module attributes {
                              flexible_array_member = true>,
     NoFAM = #cir.record_layout<arg_passing_kind = can_pass_in_regs,
                                has_trivial_dtor = true, record_align = 4,
-                               flexible_array_member = false>
+                               flexible_array_member = false>,
+    Atomic = #cir.record_layout<arg_passing_kind = can_pass_in_regs,
+                                has_trivial_dtor = true, record_align = 4,
+                                atomic_members = [0, 2]>,
+    NoAtomic = #cir.record_layout<arg_passing_kind = can_pass_in_regs,
+                                  has_trivial_dtor = true, record_align = 4,
+                                  atomic_members = []>
   }
 } {}
 
@@ -29,3 +35,7 @@ module attributes {
 // flexible_array_member is printed only when true.
 // CHECK-DAG: FAM = #cir.record_layout<arg_passing_kind = can_pass_in_regs, has_trivial_dtor = true, record_align = 4, flexible_array_member = true>
 // CHECK-DAG: NoFAM = #cir.record_layout<arg_passing_kind = can_pass_in_regs, has_trivial_dtor = true, record_align = 4>{{[,}]}}
+
+// atomic_members is printed only when it is not empty.
+// CHECK-DAG: Atomic = #cir.record_layout<arg_passing_kind = can_pass_in_regs, has_trivial_dtor = true, record_align = 4, atomic_members = [0, 2]>
+// CHECK-DAG: NoAtomic = #cir.record_layout<arg_passing_kind = can_pass_in_regs, has_trivial_dtor = true, record_align = 4>{{[,}]}}

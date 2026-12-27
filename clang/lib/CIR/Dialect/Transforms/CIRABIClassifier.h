@@ -30,8 +30,10 @@
 #include "llvm/ABI/FunctionInfo.h"
 #include "llvm/ABI/TargetInfo.h"
 #include "llvm/ADT/STLFunctionalExtras.h"
+#include "llvm/ADT/SmallVector.h"
 #include "llvm/ADT/StringRef.h"
 #include "llvm/IR/CallingConv.h"
+#include "llvm/Support/Alignment.h"
 
 #include <memory>
 
@@ -143,21 +145,33 @@ protected:
   mlir::abi::ABITypeMapper typeMapper;
 
 private:
+  /// Which values of a signature are declared atomic, which their CIR types do
+  /// not show.  An atomic value is given by the alignment of its atomic type.
+  struct AtomicSignature {
+    llvm::MaybeAlign ret;
+    llvm::SmallVector<llvm::MaybeAlign> args;
+  };
+
+  /// Read the atomic values among the return value and the first \p numArgs
+  /// arguments of \p op, a function or a call, from its attributes.
+  static AtomicSignature getAtomicSignature(mlir::Operation *op,
+                                            unsigned numArgs);
+
   /// Classify a signature returning \p retCIR and taking \p inputs, whose
   /// first \p required entries are declared parameters, under \p callConv.
-  mlir::FailureOr<mlir::abi::FunctionClassification>
-  classifySignature(mlir::Type retCIR, mlir::TypeRange inputs,
-                    llvm::abi::RequiredArgs required,
-                    const llvm::abi::TargetInfo &targetInfo,
-                    llvm::CallingConv::ID callConv,
-                    llvm::function_ref<mlir::InFlightDiagnostic()> emitError);
+  mlir::FailureOr<mlir::abi::FunctionClassification> classifySignature(
+      mlir::Type retCIR, mlir::TypeRange inputs,
+      llvm::abi::RequiredArgs required, const llvm::abi::TargetInfo &targetInfo,
+      llvm::CallingConv::ID callConv, const AtomicSignature &atomics,
+      llvm::function_ref<mlir::InFlightDiagnostic()> emitError);
 
   /// Classify \p call, which passes more operands than \p calleeTy declares,
   /// from the call's operands.
   mlir::FailureOr<mlir::abi::FunctionClassification>
   classifyVariadicCall(cir::CIRCallOpInterface call, cir::FuncType calleeTy,
                        const llvm::abi::TargetInfo &targetInfo,
-                       llvm::CallingConv::ID callConv);
+                       llvm::CallingConv::ID callConv,
+                       const AtomicSignature &atomics);
 };
 
 /// The MLIR test ABI target's classifier, whose predictable rules approximate

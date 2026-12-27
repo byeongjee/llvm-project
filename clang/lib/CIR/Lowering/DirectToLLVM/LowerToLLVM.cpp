@@ -2524,7 +2524,10 @@ mlir::LogicalResult CIRToLLVMRotateOpLowering::matchAndRewrite(
 /// integer would otherwise understate both.  Returns std::nullopt when a
 /// pointee has no memory representation, leaving the caller to emit the NYI
 /// error, and the input unchanged when there is nothing to convert.
-static std::optional<mlir::ArrayAttr> convertTypedArgAttrs(
+///
+/// `cir.atomic_align` is removed.  Only CallConvLowering reads it, so it is
+/// still there when that pass does not run for the target.
+static std::optional<mlir::ArrayAttr> convertArgOrResultAttrs(
     mlir::ArrayAttr argAttrs, const mlir::TypeConverter &converter,
     const mlir::DataLayout &dataLayout, mlir::MLIRContext *ctx) {
   if (!argAttrs)
@@ -2535,6 +2538,11 @@ static std::optional<mlir::ArrayAttr> convertTypedArgAttrs(
   for (mlir::Attribute a : argAttrs) {
     auto dict = cast<mlir::DictionaryAttr>(a);
     SmallVector<mlir::NamedAttribute> entries(dict.begin(), dict.end());
+    size_t numEntries = entries.size();
+    llvm::erase_if(entries, [](mlir::NamedAttribute entry) {
+      return entry.getName() == CIRDialect::getAtomicAlignAttrName();
+    });
+    changed |= entries.size() != numEntries;
     for (mlir::NamedAttribute &entry : entries) {
       StringRef name = entry.getName().strref();
       if (name != mlir::LLVM::LLVMDialect::getByValAttrName() &&
@@ -2595,17 +2603,21 @@ static mlir::LogicalResult lowerCallAttributes(
   if (auto argAttrs = mlir::dyn_cast_if_present<mlir::ArrayAttr>(
           op->getInherentAttr(CIRDialect::getArgAttrsAttrName())
               .value_or(mlir::Attribute{}))) {
-    std::optional<mlir::ArrayAttr> lowered =
-        convertTypedArgAttrs(argAttrs, converter, dataLayout, op->getContext());
+    std::optional<mlir::ArrayAttr> lowered = convertArgOrResultAttrs(
+        argAttrs, converter, dataLayout, op->getContext());
     if (!lowered)
       return op->emitError() << "NYI: lowering a byval/sret/byref call "
                                 "argument whose pointee type has no "
                                 "memory representation";
     result.argAttrs = *lowered;
   }
-  result.resAttrs = mlir::dyn_cast_if_present<mlir::ArrayAttr>(
-      op->getInherentAttr(CIRDialect::getResAttrsAttrName())
-          .value_or(mlir::Attribute{}));
+  // Only an argument has an attribute with a pointee type, so lowering the
+  // result attributes cannot fail.
+  result.resAttrs = *convertArgOrResultAttrs(
+      mlir::dyn_cast_if_present<mlir::ArrayAttr>(
+          op->getInherentAttr(CIRDialect::getResAttrsAttrName())
+              .value_or(mlir::Attribute{})),
+      converter, dataLayout, op->getContext());
 
   // The call ops of the LLVM dialect have no fields for the AArch64 SME
   // attributes, so they are added to `default_func_attrs`, which the MLIR
@@ -3252,7 +3264,7 @@ mlir::LogicalResult CIRToLLVMFuncOpLowering::lowerFuncAttributes(
 
   if (includeFunctionOnlyAttrs) {
     if (mlir::ArrayAttr argAttrs = func.getArgAttrsAttr()) {
-      std::optional<mlir::ArrayAttr> lowered = convertTypedArgAttrs(
+      std::optional<mlir::ArrayAttr> lowered = convertArgOrResultAttrs(
           argAttrs, *getTypeConverter(), dataLayout, getContext());
       if (!lowered)
         return func.emitError() << "NYI: lowering a byval/sret/byref "
@@ -3261,7 +3273,10 @@ mlir::LogicalResult CIRToLLVMFuncOpLowering::lowerFuncAttributes(
       result.emplace_back(func.getArgAttrsAttrName(), *lowered);
     }
     if (mlir::ArrayAttr resAttrs = func.getResAttrsAttr())
-      result.emplace_back(func.getResAttrsAttrName(), resAttrs);
+      result.emplace_back(func.getResAttrsAttrName(),
+                          *convertArgOrResultAttrs(resAttrs,
+                                                   *getTypeConverter(),
+                                                   dataLayout, getContext()));
   }
 
   if (includeFunctionOnlyAttrs)

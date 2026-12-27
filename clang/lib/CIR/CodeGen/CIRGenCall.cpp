@@ -71,13 +71,30 @@ cir::FuncType CIRGenTypes::getFunctionType(GlobalDecl gd) {
   return getFunctionType(fi);
 }
 
+mlir::Type CIRGenTypes::convertTypeForSignature(QualType type) {
+  mlir::Type cirType = convertType(type);
+  if (!type->isAtomicType())
+    return cirType;
+
+  // An ABI extends a bool to its memory representation, but does not look into
+  // an atomic type. In classic CodeGen an atomic type is always converted to
+  // its memory representation, so that nothing is left to extend.
+  if (mlir::isa<cir::BoolType>(cirType))
+    return builder.getUIntNTy(astContext.getTypeSize(type));
+
+  if (auto vecTy = mlir::dyn_cast<cir::VectorType>(cirType);
+      vecTy && mlir::isa<cir::BoolType>(vecTy.getElementType()))
+    cgm.errorNYI("passing or returning an atomic vector of bools");
+  return cirType;
+}
+
 cir::FuncType CIRGenTypes::getFunctionType(const CIRGenFunctionInfo &info) {
-  mlir::Type resultType = convertType(info.getReturnType());
+  mlir::Type resultType = convertTypeForSignature(info.getReturnType());
   SmallVector<mlir::Type, 8> argTypes;
   argTypes.reserve(info.getNumRequiredArgs());
 
   for (const CanQualType &argType : info.requiredArguments())
-    argTypes.push_back(convertType(argType));
+    argTypes.push_back(convertTypeForSignature(argType));
 
   return cir::FuncType::get(argTypes,
                             (resultType ? resultType : builder.getVoidTy()),
@@ -702,6 +719,13 @@ static bool determineNoUndef(QualType clangTy, CIRGenTypes &types,
   return false;
 }
 
+void CIRGenModule::addAtomicAlignAttr(QualType ty, mlir::NamedAttrList &attrs) {
+  if (ty->isAtomicType())
+    attrs.set(cir::CIRDialect::getAtomicAlignAttrName(),
+              builder.getI64IntegerAttr(
+                  astContext.getTypeAlignInChars(ty).getQuantity()));
+}
+
 void CIRGenModule::constructFunctionReturnAttributes(
     const CIRGenFunctionInfo &info, const Decl *targetDecl, bool isThunk,
     mlir::NamedAttrList &retAttrs) {
@@ -715,6 +739,8 @@ void CIRGenModule::constructFunctionReturnAttributes(
       determineNoUndef(retTy, getTypes(), layout, retInfo))
     retAttrs.set(mlir::LLVM::LLVMDialect::getNoUndefAttrName(),
                  mlir::UnitAttr::get(&getMLIRContext()));
+
+  addAtomicAlignAttr(retTy, retAttrs);
 
   if (retTy->hasFloatingRepresentation())
     if (llvm::FPClassTest mask =
@@ -849,6 +875,8 @@ void CIRGenModule::constructFunctionArgumentAttributes(
         determineNoUndef(argType, getTypes(), layout, argInfo))
       argAttrList.set(mlir::LLVM::LLVMDialect::getNoUndefAttrName(),
                       mlir::UnitAttr::get(&getMLIRContext()));
+
+    addAtomicAlignAttr(argType, argAttrList);
 
     assert(!cir::MissingFeatures::abiArgInfo());
     // TODO(cir): there is plenty of other attributes here added due to ABI
@@ -1351,7 +1379,7 @@ CIRGenFunction::CallGenInfo CIRGenFunction::getCallGenInfo(
     // Insert a padding argument to ensure proper alignment.
     assert(!cir::MissingFeatures::opCallPaddingArgs());
 
-    mlir::Type argType = convertType(canQualArgType);
+    mlir::Type argType = getTypes().convertTypeForSignature(canQualArgType);
     if (!mlir::isa<cir::RecordType>(argType) &&
         !mlir::isa<cir::ComplexType>(argType) &&
         !mlir::isa<cir::CUDADeviceSurfaceType>(argType)) {
@@ -1359,6 +1387,11 @@ CIRGenFunction::CallGenInfo CIRGenFunction::getCallGenInfo(
       if (arg.isAggregate())
         cgm.errorNYI(loc, "emitCall: aggregate call argument");
       v = arg.getKnownRValue().getValue();
+
+      // An atomic bool is passed as an integer.
+      if (QualType(canQualArgType)->isAtomicType() &&
+          mlir::isa<cir::BoolType>(v.getType()))
+        v = builder.createBoolToInt(v, argType);
 
       // We might have to widen integers, but we should never truncate.
       if (argType != v.getType() && mlir::isa<cir::IntType>(v.getType()))
@@ -1693,16 +1726,22 @@ RValue CIRGenFunction::emitCall(const CIRGenFunctionInfo &funcInfo,
     mlir::ResultRange results = theCall->getOpResults();
     assert(results.size() == 1 && "unexpected number of returns");
 
+    mlir::Value result = results[0];
+    // An atomic bool is returned as an integer.
+    if (retTy->isAtomicType() && mlir::isa<cir::BoolType>(retCIRTy))
+      result =
+          builder.createCast(loc, cir::CastKind::int_to_bool, result, retCIRTy);
+
     // If the argument doesn't match, perform a bitcast to coerce it. This
     // can happen due to trivial type mismatches.
-    if (results[0].getType() != retCIRTy)
+    if (result.getType() != retCIRTy)
       cgm.errorNYI(loc, "bitcast on function return value");
 
     mlir::Region *region = builder.getBlock()->getParent();
     if (region != theCall->getParentRegion())
       cgm.errorNYI(loc, "function calls with cleanup");
 
-    return RValue::get(results[0]);
+    return RValue::get(result);
   }
   case cir::TEK_Complex: {
     mlir::ResultRange results = theCall->getOpResults();

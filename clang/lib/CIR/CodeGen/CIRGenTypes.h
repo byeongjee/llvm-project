@@ -149,6 +149,11 @@ public:
   /// Get the CIR function type for \arg Info.
   cir::FuncType getFunctionType(const CIRGenFunctionInfo &info);
 
+  /// Convert \p type to the type it has as a parameter or result of a function.
+  /// This is the type from convertType, except that an atomic bool is an
+  /// integer that holds its memory representation.
+  mlir::Type convertTypeForSignature(QualType type);
+
   cir::FuncType getFunctionType(clang::GlobalDecl gd);
 
   /// Determine if a C++ inheriting constructor should have parameters matching
