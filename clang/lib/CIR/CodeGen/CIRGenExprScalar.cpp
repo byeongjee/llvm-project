@@ -758,6 +758,9 @@ public:
     // Decrement does not have this property.
     if (e->isIncrementOp() && type->hasBooleanConversionSemantics()) {
       value = builder.getTrue(cgf.getLoc(e->getExprLoc()));
+    } else if (type->hasBooleanConversionSemantics()) {
+      // bool-- -> bool = ((int)bool - 1 != 0), which inverts the value.
+      value = builder.createNot(cgf.getLoc(e->getExprLoc()), value);
     } else if (type->isIntegerType()) {
       QualType promotedType;
       [[maybe_unused]] bool canPerformLossyDemotionCheck = false;
