@@ -6380,6 +6380,74 @@ def CIR_MemSetOp : CIR_Op<"libc.memset"> {
 }
 
 //===----------------------------------------------------------------------===//
+// MemCpyInlineOp && MemSetInlineOp
+//===----------------------------------------------------------------------===//
+
+def CIR_MemCpyInlineOp : CIR_MemOp<"memcpy_inline"> {
+  let summary = "Memory copy with a constant length that calls no function";
+  let description = [{
+    Given two CIR pointers, `src` and `dst`, `cir.memcpy_inline` will copy `len`
+    bytes from the memory pointed by `src` to the memory pointed by `dst`.
+
+    It has the semantics of `cir.libc.memcpy`, except that it is guaranteed not
+    to be lowered to a call of `memcpy` or of any other external function. That
+    is what makes it suitable for the implementation of `memcpy` itself. `len`
+    is a constant number of bytes, and is interpreted as unsigned.
+
+    Examples:
+
+    ```
+      // Copying 2 bytes from one array to a record:
+      cir.memcpy_inline 2 bytes from %arr to %record : !cir.ptr<!void> -> !cir.ptr<!void>
+    ```
+  }];
+
+  let arguments = !con(commonArgs, (ins
+    I64Attr:$len,
+    OptionalAttr<CIR_AlignmentAttr>:$dst_alignment,
+    OptionalAttr<CIR_AlignmentAttr>:$src_alignment
+  ));
+
+  let assemblyFormat = [{
+    $len `bytes` `from` $src (`align` `(` $src_alignment^ `)`)?
+    `to` $dst (`align` `(` $dst_alignment^ `)`)? attr-dict
+    `:` qualified(type($src)) `->` qualified(type($dst))
+  }];
+}
+
+def CIR_MemSetInlineOp : CIR_Op<"memset_inline"> {
+  let summary = "Memory fill with a constant length that calls no function";
+  let description = [{
+    Given the CIR pointer, `dst`, `cir.memset_inline` will set the first `len`
+    bytes of the memory pointed by `dst` to the specified `val`.
+
+    It has the semantics of `cir.libc.memset`, except that it is guaranteed not
+    to be lowered to a call of `memset` or of any other external function. `len`
+    is a constant number of bytes, and is interpreted as unsigned.
+
+    Examples:
+
+    ```
+      // Set 2 bytes in a record to 0:
+      %zero = cir.const #cir.int<0> : !u8i
+      cir.memset_inline 2 bytes at %record to %zero : !cir.ptr<!void>, !u8i
+    ```
+  }];
+
+  let arguments = (ins
+    Arg<CIR_VoidPtrType, "", [MemWrite]>:$dst,
+    OptionalAttr<CIR_AlignmentAttr>:$alignment,
+    CIR_UInt8:$val,
+    I64Attr:$len
+  );
+
+  let assemblyFormat = [{
+    $len `bytes` `at` $dst (`align` `(` $alignment^ `)`)? `to` $val attr-dict
+    `:` qualified(type($dst)) `,` type($val)
+  }];
+}
+
+//===----------------------------------------------------------------------===//
 // ReturnAddrOp and FrameAddrOp
 //===----------------------------------------------------------------------===//
 

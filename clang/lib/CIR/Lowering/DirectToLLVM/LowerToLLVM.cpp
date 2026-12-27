@@ -469,7 +469,7 @@ convertFramePointerKindToLLVMIR(cir::FramePointerKind kind) {
 
 template <typename CIROp, typename LLVMOp>
 static mlir::LogicalResult
-lowerMemTransferOp(CIROp op, typename CIROp::Adaptor adaptor,
+lowerMemTransferOp(CIROp op, typename CIROp::Adaptor adaptor, mlir::Value len,
                    mlir::ConversionPatternRewriter &rewriter) {
   mlir::ArrayAttr argAttrs;
   if (op.getDstAlignment() || op.getSrcAlignment()) {
@@ -485,7 +485,7 @@ lowerMemTransferOp(CIROp op, typename CIROp::Adaptor adaptor,
     });
   }
   rewriter.replaceOpWithNewOp<LLVMOp>(
-      op, adaptor.getDst(), adaptor.getSrc(), adaptor.getLen(),
+      op, adaptor.getDst(), adaptor.getSrc(), len,
       /*isVolatile=*/false, /*tbaa_struct=*/nullptr,
       /*access_groups=*/nullptr, /*alias_scopes=*/nullptr,
       /*noalias_scopes=*/nullptr, /*tbaa=*/nullptr, /*arg_attrs=*/argAttrs,
@@ -496,26 +496,34 @@ lowerMemTransferOp(CIROp op, typename CIROp::Adaptor adaptor,
 mlir::LogicalResult CIRToLLVMMemCpyOpLowering::matchAndRewrite(
     cir::MemCpyOp op, OpAdaptor adaptor,
     mlir::ConversionPatternRewriter &rewriter) const {
-  return lowerMemTransferOp<cir::MemCpyOp, mlir::LLVM::MemcpyOp>(op, adaptor,
-                                                                 rewriter);
+  return lowerMemTransferOp<cir::MemCpyOp, mlir::LLVM::MemcpyOp>(
+      op, adaptor, adaptor.getLen(), rewriter);
+}
+
+mlir::LogicalResult CIRToLLVMMemCpyInlineOpLowering::matchAndRewrite(
+    cir::MemCpyInlineOp op, OpAdaptor adaptor,
+    mlir::ConversionPatternRewriter &rewriter) const {
+  mlir::Value len = mlir::LLVM::ConstantOp::create(
+      rewriter, op.getLoc(), rewriter.getI64Type(), op.getLenAttr());
+  return lowerMemTransferOp<cir::MemCpyInlineOp, mlir::LLVM::MemcpyInlineOp>(
+      op, adaptor, len, rewriter);
 }
 
 mlir::LogicalResult CIRToLLVMMemMoveOpLowering::matchAndRewrite(
     cir::MemMoveOp op, OpAdaptor adaptor,
     mlir::ConversionPatternRewriter &rewriter) const {
-  return lowerMemTransferOp<cir::MemMoveOp, mlir::LLVM::MemmoveOp>(op, adaptor,
-                                                                   rewriter);
+  return lowerMemTransferOp<cir::MemMoveOp, mlir::LLVM::MemmoveOp>(
+      op, adaptor, adaptor.getLen(), rewriter);
 }
 
-mlir::LogicalResult CIRToLLVMMemSetOpLowering::matchAndRewrite(
-    cir::MemSetOp op, OpAdaptor adaptor,
-    mlir::ConversionPatternRewriter &rewriter) const {
-
+template <typename CIROp, typename LLVMOp>
+static mlir::LogicalResult
+lowerMemSetOp(CIROp op, typename CIROp::Adaptor adaptor, mlir::Value len,
+              mlir::ConversionPatternRewriter &rewriter) {
   // Capture the alignment before the replace erases `op`.
   mlir::Attribute alignAttr = op.getAlignmentAttr();
-  auto memset = rewriter.replaceOpWithNewOp<mlir::LLVM::MemsetOp>(
-      op, adaptor.getDst(), adaptor.getVal(), adaptor.getLen(),
-      /*isVolatile=*/false);
+  auto memset = rewriter.replaceOpWithNewOp<LLVMOp>(
+      op, adaptor.getDst(), adaptor.getVal(), len, /*isVolatile=*/false);
 
   if (alignAttr) {
     // Construct a list full of empty attributes.
@@ -531,6 +539,22 @@ mlir::LogicalResult CIRToLLVMMemSetOpLowering::matchAndRewrite(
   }
 
   return mlir::success();
+}
+
+mlir::LogicalResult CIRToLLVMMemSetOpLowering::matchAndRewrite(
+    cir::MemSetOp op, OpAdaptor adaptor,
+    mlir::ConversionPatternRewriter &rewriter) const {
+  return lowerMemSetOp<cir::MemSetOp, mlir::LLVM::MemsetOp>(
+      op, adaptor, adaptor.getLen(), rewriter);
+}
+
+mlir::LogicalResult CIRToLLVMMemSetInlineOpLowering::matchAndRewrite(
+    cir::MemSetInlineOp op, OpAdaptor adaptor,
+    mlir::ConversionPatternRewriter &rewriter) const {
+  mlir::Value len = mlir::LLVM::ConstantOp::create(
+      rewriter, op.getLoc(), rewriter.getI64Type(), op.getLenAttr());
+  return lowerMemSetOp<cir::MemSetInlineOp, mlir::LLVM::MemsetInlineOp>(
+      op, adaptor, len, rewriter);
 }
 
 static mlir::Value getLLVMIntCast(mlir::ConversionPatternRewriter &rewriter,

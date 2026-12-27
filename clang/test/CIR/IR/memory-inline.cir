@@ -1,0 +1,24 @@
+// RUN: cir-opt %s --verify-roundtrip | FileCheck %s
+
+!void = !cir.void
+!u8i = !cir.int<u, 8>
+
+module {
+  // CHECK-LABEL: cir.func @memcpy_inline(
+  cir.func @memcpy_inline(%dst : !cir.ptr<!void>, %src : !cir.ptr<!void>) {
+    // CHECK: cir.memcpy_inline 0 bytes from %arg1 to %arg0 : !cir.ptr<!void> -> !cir.ptr<!void>
+    cir.memcpy_inline 0 bytes from %src to %dst : !cir.ptr<!void> -> !cir.ptr<!void>
+    // CHECK: cir.memcpy_inline 16 bytes from %arg1 align(4) to %arg0 align(8) : !cir.ptr<!void> -> !cir.ptr<!void>
+    cir.memcpy_inline 16 bytes from %src align(4) to %dst align(8) : !cir.ptr<!void> -> !cir.ptr<!void>
+    cir.return
+  }
+
+  // CHECK-LABEL: cir.func @memset_inline(
+  cir.func @memset_inline(%dst : !cir.ptr<!void>, %val : !u8i) {
+    // CHECK: cir.memset_inline 0 bytes at %arg0 to %arg1 : !cir.ptr<!void>, !u8i
+    cir.memset_inline 0 bytes at %dst to %val : !cir.ptr<!void>, !u8i
+    // CHECK: cir.memset_inline 16 bytes at %arg0 align(8) to %arg1 : !cir.ptr<!void>, !u8i
+    cir.memset_inline 16 bytes at %dst align(8) to %val : !cir.ptr<!void>, !u8i
+    cir.return
+  }
+}

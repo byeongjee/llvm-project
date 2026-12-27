@@ -2604,8 +2604,18 @@ RValue CIRGenFunction::emitBuiltinExpr(const GlobalDecl &gd, unsigned builtinID,
     }
     return RValue::get(dest.getPointer());
   }
-  case Builtin::BI__builtin_memcpy_inline:
-    break; // Handled as library calls below.
+  case Builtin::BI__builtin_memcpy_inline: {
+    Address dest = emitPointerWithAlignment(e->getArg(0));
+    Address src = emitPointerWithAlignment(e->getArg(1));
+    uint64_t size =
+        e->getArg(2)->EvaluateKnownConstInt(getContext()).getZExtValue();
+    assert(!cir::MissingFeatures::sanitizers());
+    builder.createMemCpyInline(getLoc(e->getSourceRange()),
+                               dest.withElementType(builder, cgm.voidTy),
+                               src.withElementType(builder, cgm.voidTy), size);
+    assert(!cir::MissingFeatures::generateDebugInfo());
+    return RValue::get(nullptr);
+  }
   case Builtin::BI__builtin_char_memchr:
   case Builtin::BI__builtin_memchr: {
     Address srcPtr = emitPointerWithAlignment(e->getArg(0));
@@ -2661,7 +2671,20 @@ RValue CIRGenFunction::emitBuiltinExpr(const GlobalDecl &gd, unsigned builtinID,
     assert(!cir::MissingFeatures::generateDebugInfo());
     return RValue::get(dest.getPointer());
   }
-  case Builtin::BI__builtin_memset_inline:
+  case Builtin::BI__builtin_memset_inline: {
+    Address dest = emitPointerWithAlignment(e->getArg(0));
+    mlir::Value byteVal = builder.createIntCast(emitScalarExpr(e->getArg(1)),
+                                                builder.getUInt8Ty());
+    uint64_t size =
+        e->getArg(2)->EvaluateKnownConstInt(getContext()).getZExtValue();
+    emitNonNullArgCheck(RValue::get(dest.getPointer()), e->getArg(0)->getType(),
+                        e->getArg(0)->getExprLoc(), fd, 0);
+    builder.createMemSetInline(getLoc(e->getSourceRange()),
+                               dest.withElementType(builder, cgm.voidTy),
+                               byteVal, size);
+    assert(!cir::MissingFeatures::generateDebugInfo());
+    return RValue::get(nullptr);
+  }
   case Builtin::BI__builtin___memset_chk:
   case Builtin::BI__builtin_wmemchr:
   case Builtin::BI__builtin_wmemcmp:

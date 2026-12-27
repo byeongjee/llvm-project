@@ -202,6 +202,14 @@ public:
                                  getAlignmentAttr(src.getAlignment()));
   }
 
+  cir::MemCpyInlineOp createMemCpyInline(mlir::Location loc, Address dst,
+                                         Address src, uint64_t len) {
+    return cir::MemCpyInlineOp::create(*this, loc, dst.getPointer(),
+                                       src.getPointer(), len,
+                                       getAlignmentAttr(dst.getAlignment()),
+                                       getAlignmentAttr(src.getAlignment()));
+  }
+
   cir::MemMoveOp createMemMove(mlir::Location loc, Address dst, Address src,
                                mlir::Value len) {
     return cir::MemMoveOp::create(*this, loc, dst.getPointer(),
@@ -221,6 +229,14 @@ public:
     mlir::IntegerAttr align = getAlignmentAttr(dst.getAlignment());
     assert(val.getType() == getUInt8Ty());
     return cir::MemSetOp::create(*this, loc, dst.getPointer(), align, val, len);
+  }
+
+  cir::MemSetInlineOp createMemSetInline(mlir::Location loc, Address dst,
+                                         mlir::Value val, uint64_t len) {
+    assert(val.getType() == getUInt8Ty());
+    return cir::MemSetInlineOp::create(*this, loc, dst.getPointer(),
+                                       getAlignmentAttr(dst.getAlignment()),
+                                       val, len);
   }
   // ---------------------------
 
