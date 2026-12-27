@@ -23,7 +23,7 @@ cir.func @test_musttail_skips_stack_restore(%arg0: !s32i) -> !s32i {
   %5 = cir.stacksave : !cir.ptr<!u8i>
   cir.store %5, %2 : !cir.ptr<!u8i>, !cir.ptr<!cir.ptr<!u8i>>
   cir.cleanup.scope {
-    %6 = cir.alloca "vla" align(16) size(%4) : !cir.ptr<!s32i>
+    %6 = cir.alloca "vla" align(16) size(%4) : !cir.ptr<!s32i>, !u64i
     %7 = cir.load %0 : !cir.ptr<!s32i>, !s32i
     %8 = cir.call @Bar(%7) musttail : (!s32i) -> !s32i
     cir.return %8 : !s32i
@@ -140,7 +140,7 @@ cir.func @test_musttail_beside_normal_return(%arg0: !s32i) -> !s32i {
   %5 = cir.stacksave : !cir.ptr<!u8i>
   cir.store %5, %2 : !cir.ptr<!u8i>, !cir.ptr<!cir.ptr<!u8i>>
   cir.cleanup.scope {
-    %6 = cir.alloca "vla" align(16) size(%4) : !cir.ptr<!s32i>
+    %6 = cir.alloca "vla" align(16) size(%4) : !cir.ptr<!s32i>, !u64i
     %7 = cir.load %0 : !cir.ptr<!s32i>, !s32i
     %8 = cir.cast int_to_bool %7 : !s32i -> !cir.bool
     cir.brcond %8 ^bb_tail, ^bb_normal
