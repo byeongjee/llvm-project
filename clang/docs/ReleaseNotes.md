@@ -1222,6 +1222,8 @@ documentation](CIR/index.md) for more information regarding ClangIR's status and
   Previously the output could fail to compile.
 - Fixed `#pragma push_macro` and `#pragma pop_macro` losing macros imported from
   a module. (#GH255107)
+- Fixed an `_Atomic(float)` argument not being promoted to `double` when passed
+  to a variadic function or a function without a prototype.
 
 #### Bug Fixes to Compiler Builtins
 

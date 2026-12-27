@@ -905,10 +905,19 @@ ExprResult Sema::UsualUnaryConversions(Expr *E) {
 /// are promoted to double. All other argument types are converted by
 /// UsualUnaryConversions().
 ExprResult Sema::DefaultArgumentPromotion(Expr *E) {
+  // Convert to an r-value first. This drops _Atomic, which would hide the type
+  // to promote.
+  ExprResult Res = DefaultFunctionArrayLvalueConversion(E);
+  if (Res.isInvalid())
+    return ExprError();
+  E = Res.get();
+
+  // The promotions below depend on the type before UsualUnaryConversions, which
+  // may already widen a floating-point type.
   QualType Ty = E->getType();
   assert(!Ty.isNull() && "DefaultArgumentPromotion - missing type");
 
-  ExprResult Res = UsualUnaryConversions(E);
+  Res = UsualUnaryConversions(E);
   if (Res.isInvalid())
     return ExprError();
   E = Res.get();
