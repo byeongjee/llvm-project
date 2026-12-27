@@ -8,9 +8,6 @@
 // A three-element vector is classified at its width rounded up to a power of
 // two.
 
-// CIRGen cannot yet load or store a three-element vector, so plain vectors
-// only flow from a call result into a return or another call.
-
 typedef char c3 __attribute__((ext_vector_type(3)));
 typedef short s3 __attribute__((ext_vector_type(3)));
 typedef float f3 __attribute__((ext_vector_type(3)));

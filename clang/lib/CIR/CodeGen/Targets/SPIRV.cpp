@@ -26,6 +26,23 @@ namespace {
 class CommonSPIRABIInfo : public ABIInfo {
 public:
   CommonSPIRABIInfo(CIRGenTypes &cgt) : ABIInfo(cgt) {}
+
+  cir::VectorType
+  getOptimalVectorMemoryType(cir::VectorType ty,
+                             const LangOptions &opt) const override {
+    const llvm::Triple &triple = cgt.getCGModule().getTriple();
+    // For Logical SPIR-V, we don't know the underlying hardware or layout.
+    // This means we don't know which vector size is better, and also cannot
+    // assume a smaller vector size is stored in a larger vector size.
+    if (triple.isSPIRVLogical())
+      return ty;
+    // AMDGPU has legal instructions for 96-bit so 3x32 can be supported.
+    if (triple.isSPIRV() && triple.getVendor() == llvm::Triple::AMD &&
+        ty.getFixedSize() == 3 &&
+        cgt.getCGModule().getDataLayout().getTypeSizeInBits(ty) == 96)
+      return ty;
+    return ABIInfo::getOptimalVectorMemoryType(ty, opt);
+  }
 };
 
 class CommonSPIRTargetCIRGenInfo : public TargetCIRGenInfo {
