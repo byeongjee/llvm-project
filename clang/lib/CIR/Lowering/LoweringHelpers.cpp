@@ -279,9 +279,10 @@ bool convertToDenseElementsAttrImpl(
     }
 
     if (auto subArrayAttr = mlir::dyn_cast<cir::ConstArrayAttr>(eltAttr)) {
-      convertToDenseElementsAttrImpl<AttrTy>(subArrayAttr, values, currentDims,
-                                             dimIndex, currentIndex,
-                                             convertedElementType);
+      if (!convertToDenseElementsAttrImpl<AttrTy>(
+              subArrayAttr, values, currentDims, dimIndex, currentIndex,
+              convertedElementType))
+        return false;
       currentIndex += elementsSizeInCurrentDim;
       continue;
     }
