@@ -210,14 +210,19 @@ static Address emitValToTemp(CIRGenFunction &cgf, Expr *e) {
   return declPtr;
 }
 
+/// Return the number of bits that a store of a value of type \p ty modifies.
+/// The CIR size of a floating-point type includes its padding, which a store
+/// leaves untouched, so look at the width of the format instead.
+static uint64_t getStoredSizeInBits(CIRGenModule &cgm, mlir::Type ty) {
+  if (auto fpTy = mlir::dyn_cast<cir::FPTypeInterface>(ty))
+    return fpTy.getWidth();
+  return cgm.getDataLayout().getTypeStoreSizeInBits(ty);
+}
+
 /// Does a store of the given IR type modify the full expected width?
 static bool isFullSizeType(CIRGenModule &cgm, mlir::Type ty,
                            uint64_t expectedSize) {
-  // The CIR size of a floating-point type includes its padding, which a store
-  // leaves untouched, so look at the width of the format instead.
-  if (auto fpTy = mlir::dyn_cast<cir::FPTypeInterface>(ty))
-    return fpTy.getWidth() == expectedSize;
-  return cgm.getDataLayout().getTypeStoreSize(ty) * 8 == expectedSize;
+  return getStoredSizeInBits(cgm, ty) == expectedSize;
 }
 
 /// Does the atomic type require memsetting to zero before initialization?
@@ -248,7 +253,7 @@ bool AtomicInfo::requiresMemSetZero(mlir::Type ty) const {
 Address AtomicInfo::convertToAtomicIntPointer(Address addr,
                                               mlir::Location loc) const {
   mlir::Type ty = addr.getElementType();
-  uint64_t sourceSizeInBits = cgf.cgm.getDataLayout().getTypeSizeInBits(ty);
+  uint64_t sourceSizeInBits = getStoredSizeInBits(cgf.cgm, ty);
   if (sourceSizeInBits != atomicSizeInBits) {
     CIRGenBuilderTy &builder = cgf.getBuilder();
 
@@ -579,8 +584,8 @@ static void emitAtomicCmpXchg(CIRGenFunction &cgf, AtomicExpr *e, bool isWeak,
   cir::IfOp::create(
       builder, loc, failed, /*withElseRegion=*/false,
       [&](mlir::OpBuilder &, mlir::Location) {
-        uint64_t expectedSizeInBytes = cgf.cgm.getDataLayout().getTypeStoreSize(
-            expectedResult.getElementType());
+        uint64_t expectedSizeInBytes =
+            getStoredSizeInBits(cgf.cgm, expectedResult.getElementType()) / 8;
 
         if (expectedSizeInBytes == size) {
           Address storeAddr = expectedResult.withElementType(
