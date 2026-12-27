@@ -1253,6 +1253,19 @@ void CIREHABILoweringPass::runOnOperation() {
     return;
   }
 
+  // The WebAssembly exception model represents handlers and cleanups as
+  // funclets, which the Itanium lowering cannot produce. The backend would
+  // silently drop its landing pads.
+  auto loweringOpts = mod->getAttrOfType<cir::LoweringOptionsAttr>(
+      cir::CIRDialect::getLoweringOptionsAttrName());
+  if (loweringOpts && loweringOpts.getWasmExceptions()) {
+    if (mlir::Operation *ehOp = findEHOpToLower(mod)) {
+      ehOp->emitError(
+          "EH ABI lowering is not yet implemented for WebAssembly exceptions");
+      return signalPassFailure();
+    }
+  }
+
   // Select the ABI-specific lowering handler from the triple. The Microsoft
   // C++ ABI targets a Windows MSVC environment; everything else uses Itanium.
   // Extend this when Microsoft ABI lowering is added.

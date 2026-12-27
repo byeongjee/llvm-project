@@ -616,7 +616,8 @@ def LoweringOptionsAttr : DialectAttribute<(attr
   Bool:$enable_noundef_attrs,
   Bool:$no_trapping_math,
   CheckedUint32:$ssp_buffer_size,
-  CheckedUint32:$loop_alignment
+  CheckedUint32:$loop_alignment,
+  Bool:$wasm_exceptions
 )>;
 
 def MemoryEffectsAttr : DialectAttribute<(attr

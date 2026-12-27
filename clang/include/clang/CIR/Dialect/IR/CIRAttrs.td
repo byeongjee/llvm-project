@@ -3024,7 +3024,11 @@ def CIR_LoweringOptionsAttr
     argument is `noundef`. `ssp_buffer_size` mirrors
     `CodeGenOptions::SSPBufferSize`. `loop_alignment` mirrors
     `CodeGenOptions::LoopAlignment` (`-falign-loops=N`). It is omitted when 0,
-    which leaves the loop alignment to the target.
+    which leaves the loop alignment to the target. `wasm_exceptions` is true
+    when `CodeGenOptions::getExceptionHandling()` is `Wasm`, which exception
+    handling lowering reads, since a WebAssembly triple does not tell this
+    model from the one that uses Itanium landing pads. It is omitted when
+    false.
 
     `LowerToLLVM` turns `no_trapping_math`, `ssp_buffer_size` and a nonzero
     `loop_alignment` into the `"no-trapping-math"`,
@@ -3066,7 +3070,8 @@ def CIR_LoweringOptionsAttr
     "bool":$enable_noundef_attrs,
     "bool":$no_trapping_math,
     "uint32_t":$ssp_buffer_size,
-    DefaultValuedParameter<"uint32_t", "0">:$loop_alignment
+    DefaultValuedParameter<"uint32_t", "0">:$loop_alignment,
+    DefaultValuedParameter<"bool", "false">:$wasm_exceptions
   );
 
   let assemblyFormat = [{
@@ -3075,7 +3080,7 @@ def CIR_LoweringOptionsAttr
                $openmp_is_target_device, $clang_abi_compat, $long_double_size,
                $sanitize_address, $sanitize_kernel_address,
                $sanitize_hwaddress, $enable_noundef_attrs, $no_trapping_math,
-               $ssp_buffer_size, $loop_alignment) `>`
+               $ssp_buffer_size, $loop_alignment, $wasm_exceptions) `>`
   }];
 
   let canHaveIllegalCXXABIType = 0;
