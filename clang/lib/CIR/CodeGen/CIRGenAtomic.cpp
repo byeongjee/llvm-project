@@ -213,6 +213,10 @@ static Address emitValToTemp(CIRGenFunction &cgf, Expr *e) {
 /// Does a store of the given IR type modify the full expected width?
 static bool isFullSizeType(CIRGenModule &cgm, mlir::Type ty,
                            uint64_t expectedSize) {
+  // The CIR size of a floating-point type includes its padding, which a store
+  // leaves untouched, so look at the width of the format instead.
+  if (auto fpTy = mlir::dyn_cast<cir::FPTypeInterface>(ty))
+    return fpTy.getWidth() == expectedSize;
   return cgm.getDataLayout().getTypeStoreSize(ty) * 8 == expectedSize;
 }
 
@@ -276,11 +280,10 @@ RValue AtomicInfo::convertAtomicTempToRValue(Address addr,
       return resultSlot.asRValue();
 
     // Drill into the padding structure if we have one.
-    if (hasPadding()) {
-      cgf.cgm.errorNYI(loc,
-                       "AtomicInfo::convertAtomicTempToRValue: hasPadding");
-      return RValue::get(nullptr);
-    }
+    if (hasPadding())
+      addr = cgf.getBuilder().createGetMember(cgf.getLoc(loc), addr,
+                                              /*name=*/"value", /*index=*/0,
+                                              cgf.cgm.getDataLayout());
 
     // Otherwise, just convert the temporary to an r-value using the
     // normal conversion routine.
@@ -368,9 +371,28 @@ bool AtomicInfo::emitMemSetZeroIfNecessary() const {
 /// floating point operands.  TODO: Allow compare-and-exchange and FP - see
 /// comment in CIRGenAtomicExpandPass.cpp.
 static bool shouldCastToInt(mlir::Type valueTy, bool cmpxchg) {
-  if (cir::isAnyFloatingPointType(valueTy))
-    return isa<cir::FP80Type>(valueTy) || cmpxchg;
+  if (auto fpTy = dyn_cast<cir::FPTypeInterface>(valueTy))
+    return &fpTy.getFloatSemantics() == &llvm::APFloat::x87DoubleExtended() ||
+           cmpxchg;
   return !isa<cir::IntType>(valueTy) && !isa<cir::PointerType>(valueTy);
+}
+
+/// Return true if a scalar of type \p valueTy has exactly \p sizeInBits bits
+/// and can be cast to and from an integer of that width without going through
+/// memory.
+static bool isBitcastableToInt(CIRGenModule &cgm, mlir::Type valueTy,
+                               uint64_t sizeInBits) {
+  if (auto fpTy = dyn_cast<cir::FPTypeInterface>(valueTy))
+    return fpTy.getWidth() == sizeInBits;
+  if (auto vecTy = dyn_cast<cir::VectorType>(valueTy)) {
+    // A bool vector is packed in memory, one bit per element.
+    mlir::Type eltTy = vecTy.getElementType();
+    return !vecTy.isScalable() && !isa<cir::BoolType>(eltTy) &&
+           cgm.getDataLayout().getTypeSizeInBits(eltTy).getFixedValue() *
+                   vecTy.getFixedSize() ==
+               sizeInBits;
+  }
+  return false;
 }
 
 mlir::Value AtomicInfo::emitAtomicLoadOp(cir::MemOrder order, bool isVolatile,
@@ -394,9 +416,12 @@ mlir::Value AtomicInfo::convertRValueToInt(RValue rvalue, mlir::Location loc,
     if (!shouldCastToInt(value.getType(), cmpxchg))
       return cgf.emitToMemory(value, valueTy);
 
-    cgf.cgm.errorNYI(
-        loc, "AtomicInfo::convertRValueToInt: cast scalar rvalue to int");
-    return nullptr;
+    CIRGenBuilderTy &builder = cgf.getBuilder();
+    cir::IntType intTy = builder.getUIntNTy(atomicSizeInBits);
+    if (mlir::isa<cir::BoolType>(value.getType()))
+      return builder.createCast(loc, cir::CastKind::bool_to_int, value, intTy);
+    if (isBitcastableToInt(cgf.cgm, value.getType(), atomicSizeInBits))
+      return builder.createBitcast(loc, value, intTy);
   }
 
   // Otherwise, we need to go through memory.
@@ -430,8 +455,11 @@ RValue AtomicInfo::convertToValueOrAtomic(mlir::Value intVal,
       return RValue::get(cgf.emitFromMemory(intVal, valueTy));
     }
 
-    cgf.cgm.errorNYI("convertToValueOrAtomic: convert through bitcast");
-    return RValue::get(nullptr);
+    if (mlir::isa<cir::BoolType>(valTy))
+      return RValue::get(cgf.getBuilder().createCast(cir::CastKind::int_to_bool,
+                                                     intVal, valTy));
+    if (isBitcastableToInt(cgf.cgm, valTy, atomicSizeInBits))
+      return RValue::get(cgf.getBuilder().createBitcast(intVal, valTy));
   }
 
   // Create a temporary.  This needs to be big enough to hold the
