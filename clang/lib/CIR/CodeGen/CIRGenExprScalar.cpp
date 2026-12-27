@@ -1247,6 +1247,9 @@ public:
 
   mlir::Value emitFixedPointBinOp(const BinOpInfo &ops);
 
+  mlir::Value tryEmitAtomicFetchAssign(const CompoundAssignOperator *e,
+                                       const BinOpInfo &opInfo, LValue lhsLV,
+                                       QualType rhsTy, QualType valueTy);
   LValue emitCompoundAssignLValue(
       const CompoundAssignOperator *e,
       mlir::Value (ScalarExprEmitter::*f)(const BinOpInfo &),
@@ -1749,6 +1752,71 @@ public:
   }
 };
 
+/// Try to emit a compound assignment to an atomic object as a single
+/// read-modify-write operation. \p rhsTy is the type of the emitted right-hand
+/// side and \p valueTy the type that the atomic type of the left-hand side
+/// wraps. Returns the new value of the object, or null if the assignment needs
+/// a loop.
+mlir::Value ScalarExprEmitter::tryEmitAtomicFetchAssign(
+    const CompoundAssignOperator *e, const BinOpInfo &opInfo, LValue lhsLV,
+    QualType rhsTy, QualType valueTy) {
+  // Type resulting from FP conversion / integer promotion of the compound
+  // assignment operands.
+  QualType resultTy = e->getComputationResultType();
+  bool isFloating = valueTy->isRealFloatingType();
+
+  // Do not use a single operation when the compound assignment may involve FP
+  // conversions, as the correct semantics would require promoting the loaded
+  // value, performing FP arithmetic, and truncating back as a single atomic
+  // operation. Integer promotion is still semantically safe.
+  if (isFloating) {
+    // Floating-point atomic operations cannot model constrained FP semantics.
+    auto fpTy = mlir::cast<cir::FPTypeInterface>(cgf.convertType(valueTy));
+    if (opInfo.fpFeatures.isFPConstrained() ||
+        !cgf.getContext().hasSameUnqualifiedType(valueTy, resultTy) ||
+        !llvm::has_single_bit(fpTy.getWidth()))
+      return {};
+  } else if (valueTy->hasBooleanConversionSemantics() ||
+             !valueTy->isIntegerType() || !resultTy->isIntegerType() ||
+             (valueTy->isUnsignedIntegerType() &&
+              cgf.sanOpts.has(SanitizerKind::UnsignedIntegerOverflow)) ||
+             cgf.getLangOpts().getSignedOverflowBehavior() ==
+                 LangOptions::SOB_Trapping) {
+    return {};
+  }
+
+  cir::AtomicFetchKind kind;
+  switch (opInfo.opcode) {
+  case BO_AddAssign:
+    kind = cir::AtomicFetchKind::Add;
+    break;
+  case BO_SubAssign:
+    kind = cir::AtomicFetchKind::Sub;
+    break;
+  case BO_AndAssign:
+    kind = cir::AtomicFetchKind::And;
+    break;
+  case BO_XorAssign:
+    kind = cir::AtomicFetchKind::Xor;
+    break;
+  case BO_OrAssign:
+    kind = cir::AtomicFetchKind::Or;
+    break;
+  default:
+    // There are no atomic operations for *, /, %, << and >>.
+    return {};
+  }
+
+  mlir::Value amount =
+      emitScalarConversion(opInfo.rhs, rhsTy, valueTy, e->getExprLoc());
+  auto fetch = cir::AtomicFetchOp::create(
+      builder, cgf.getLoc(e->getSourceRange()), lhsLV.getPointer(), amount,
+      kind, cir::MemOrder::SequentiallyConsistent, cir::SyncScopeKind::System,
+      builder.getAlignmentAttr(lhsLV.getAlignment()),
+      lhsLV.isVolatileQualified(), /*fetch_first=*/false);
+  return fetch->getResult(0);
+}
+
 LValue ScalarExprEmitter::emitCompoundAssignLValue(
     const CompoundAssignOperator *e,
     mlir::Value (ScalarExprEmitter::*func)(const BinOpInfo &),
@@ -1786,29 +1854,43 @@ LValue ScalarExprEmitter::emitCompoundAssignLValue(
   // Load/convert the LHS
   LValue lhsLV = cgf.emitLValue(e->getLHS());
 
-  if (lhsTy->getAs<AtomicType>()) {
-    cgf.cgm.errorNYI(result.getLoc(), "atomic lvalue assign");
-    return LValue();
-  }
-
-  opInfo.lhs = emitLoadOfLValue(lhsLV, e->getExprLoc());
-
   CIRGenFunction::CIRGenFPOptionsRAII fpOptsRAII(cgf, opInfo.fpFeatures);
   CIRGenFunction::SourceLocRAIIObject sourceloc{cgf, e->getSourceRange()};
   SourceLocation loc = e->getExprLoc();
-  if (!promotionTypeLHS.isNull())
-    opInfo.lhs = emitScalarConversion(opInfo.lhs, lhsTy, promotionTypeLHS, loc);
-  else
-    opInfo.lhs = emitScalarConversion(opInfo.lhs, lhsTy,
-                                      e->getComputationLHSType(), loc);
 
-  // Expand the binary operator.
-  result = (this->*func)(opInfo);
+  // Compute the new value of the LHS from its current value.
+  auto computeNewValue = [&](mlir::Value oldValue, QualType valueTy) {
+    if (!promotionTypeLHS.isNull())
+      opInfo.lhs =
+          emitScalarConversion(oldValue, valueTy, promotionTypeLHS, loc);
+    else
+      opInfo.lhs = emitScalarConversion(oldValue, valueTy,
+                                        e->getComputationLHSType(), loc);
 
-  // Convert the result back to the LHS type,
-  // potentially with Implicit Conversion sanitizer check.
-  result = emitScalarConversion(result, promotionTypeCR, lhsTy, loc,
+    // Expand the binary operator.
+    mlir::Value newValue = (this->*func)(opInfo);
+
+    // Convert the result back to the LHS type,
+    // potentially with Implicit Conversion sanitizer check.
+    return emitScalarConversion(newValue, promotionTypeCR, valueTy, loc,
                                 ScalarConversionOpts(cgf.sanOpts));
+  };
+
+  if (const auto *atomicTy = lhsTy->getAs<AtomicType>()) {
+    QualType valueTy = atomicTy->getValueType();
+    QualType rhsTy =
+        promotionTypeRHS.isNull() ? e->getRHS()->getType() : promotionTypeRHS;
+    result = tryEmitAtomicFetchAssign(e, opInfo, lhsLV, rhsTy, valueTy);
+    if (!result) {
+      auto update = [&](mlir::Value oldValue) {
+        return computeNewValue(oldValue, valueTy);
+      };
+      result = cgf.emitAtomicReadModifyWrite(lhsLV, loc, update).newValue;
+    }
+    return lhsLV;
+  }
+
+  result = computeNewValue(emitLoadOfLValue(lhsLV, loc), lhsTy);
 
   // Store the result value into the LHS lvalue. Bit-fields are handled
   // specially because the result is altered by the store, i.e., [C99 6.5.16p1]
