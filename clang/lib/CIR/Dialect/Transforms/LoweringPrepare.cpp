@@ -421,6 +421,15 @@ struct LoweringPreparePass
     }
   }
 
+  /// Returns true if the destructor `dtorFunc` can be passed to __cxa_atexit
+  /// directly. That function calls its argument as a function returning void,
+  /// but under some ABIs destructors return `this`. Most targets tolerate the
+  /// mismatch. WebAssembly checks the signature of indirect calls and traps.
+  bool canRegisterDestructor(cir::FuncOp dtorFunc) const {
+    return dtorFunc.getFunctionType().hasVoidReturn() ||
+           lowerModule->getCXXABIKind() != clang::TargetCXXABI::WebAssembly;
+  }
+
   /// Register `dtorFunc` to be called with `arg` when the program exits, or
   /// when the current thread exits if `tls` is set.
   cir::CallOp emitAtExitCall(CIRBaseBuilderTy &builder, mlir::Location loc,
@@ -1288,7 +1297,7 @@ void LoweringPreparePass::lowerRegisterExitDtorOp(cir::RegisterExitDtorOp op) {
   builder.setInsertionPoint(op);
 
   // When the body is a single call on the object's address, register the
-  // callee directly with that address.
+  // callee directly with that address if its signature allows it.
   cir::FuncOp dtorFunc;
   mlir::Value arg;
   if (body.getOperations().size() == 3) {
@@ -1297,9 +1306,11 @@ void LoweringPreparePass::lowerRegisterExitDtorOp(cir::RegisterExitDtorOp op) {
     if (getGlobal && call && getGlobal.getName() == op.getObject() &&
         call.getNumArgOperands() == 1 &&
         call.getArgOperand(0) == getGlobal.getResult()) {
-      dtorFunc = getCalledFunction(call);
-      if (dtorFunc)
+      cir::FuncOp callee = getCalledFunction(call);
+      if (callee && canRegisterDestructor(callee)) {
+        dtorFunc = callee;
         arg = builder.clone(*getGlobal)->getResult(0);
+      }
     }
   }
 
@@ -1350,14 +1361,17 @@ cir::FuncOp LoweringPreparePass::getOrCreateDtorFunc(CIRBaseBuilderTy &builder,
   //
   // That is, if the second operation is a call that takes the get_global
   // result as its only operand, and the only other operation is a yield, then
-  // we can just return the called function.
+  // we can just return the called function if its signature allows it.
   if (dtorBlock.getOperations().size() == 3) {
     auto callOp = mlir::dyn_cast<cir::CallOp>(&*(++opIt));
     auto yieldOp = mlir::dyn_cast<cir::YieldOp>(&*(++opIt));
     if (yieldOp && callOp && callOp.getNumOperands() == 1 &&
         callOp.getArgOperand(0) == ggop) {
-      dtorCall = callOp;
-      return getCalledFunction(callOp);
+      cir::FuncOp callee = getCalledFunction(callOp);
+      if (canRegisterDestructor(callee)) {
+        dtorCall = callOp;
+        return callee;
+      }
     }
   }
 

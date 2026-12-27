@@ -247,6 +247,21 @@ private:
   bool constructorsAndDestructorsReturnThis() const override { return true; }
 };
 
+/// The WebAssembly ABI is the Itanium ABI, except that constructors and
+/// destructors return `this`. It also uses the ARM representation of member
+/// function pointers and guard variables, which is selected when those are
+/// lowered.
+/// The funclets of the WebAssembly exception model are not implemented, which
+/// the EH ABI lowering diagnoses.
+class CIRGenWebAssemblyCXXABI final : public CIRGenItaniumCXXABI {
+public:
+  explicit CIRGenWebAssemblyCXXABI(CIRGenModule &cgm)
+      : CIRGenItaniumCXXABI(cgm) {}
+
+private:
+  bool constructorsAndDestructorsReturnThis() const override { return true; }
+};
+
 class CIRGenARMCXXABI : public CIRGenItaniumCXXABI {
 public:
   explicit CIRGenARMCXXABI(CIRGenModule &cgm) : CIRGenItaniumCXXABI(cgm) {}
@@ -1686,6 +1701,9 @@ CIRGenCXXABI *clang::CIRGen::CreateCIRGenItaniumCXXABI(CIRGenModule &cgm) {
 
   case TargetCXXABI::Fuchsia:
     return new CIRGenFuchsiaCXXABI(cgm);
+
+  case TargetCXXABI::WebAssembly:
+    return new CIRGenWebAssemblyCXXABI(cgm);
 
   default:
     llvm_unreachable("bad or NYI ABI kind");
