@@ -23,6 +23,7 @@
 #include "clang/AST/StmtVisitor.h"
 #include "clang/CodeGenUtils/ExprUtils.h"
 #include "llvm/IR/Value.h"
+#include "llvm/Support/SaveAndRestore.h"
 #include <cstdint>
 
 using namespace clang;
@@ -286,9 +287,24 @@ public:
     case CK_LValueToRValue:
       // If we're loading from a volatile type, force the destination
       // into existence.
-      if (e->getSubExpr()->getType().isVolatileQualified())
-        cgf.cgm.errorNYI(e->getSourceRange(),
-                         "AggExprEmitter: volatile lvalue-to-rvalue cast");
+      if (e->getSubExpr()->getType().isVolatileQualified()) {
+        bool destruct =
+            !dest.isExternallyDestructed() &&
+            e->getType().isDestructedType() == QualType::DK_nontrivial_c_struct;
+
+        // A slot that is created here belongs to the current region. Do not let
+        // the other arm of an enclosing conditional operator reuse it.
+        llvm::SaveAndRestore savedDest(dest);
+        if (destruct)
+          dest.setExternallyDestructed();
+        ensureDest(cgf.getLoc(e->getSourceRange()), e->getType());
+        Visit(e->getSubExpr());
+
+        if (destruct)
+          cgf.pushDestroy(QualType::DK_nontrivial_c_struct, dest.getAddress(),
+                          e->getType());
+        break;
+      }
       [[fallthrough]];
     case CK_NoOp:
     case CK_UserDefinedConversion:
