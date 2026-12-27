@@ -144,6 +144,19 @@ public:
   RValue emitAtomicLoad(AggValueSlot resultSlot, SourceLocation loc,
                         bool asValue, cir::MemOrder order, bool isVolatile);
 
+  /// Emits an atomic compare-and-exchange sequence.
+  /// \param expected Expected value.
+  /// \param desired Desired value.
+  /// \param success Atomic ordering for success operation.
+  /// \param failure Atomic ordering for failed operation.
+  /// \param isWeak true if the operation may fail spuriously.
+  /// \returns Pair of values: previous value from storage (value type) and
+  /// boolean flag that is true if the exchange took place.
+  std::pair<RValue, mlir::Value>
+  emitAtomicCompareExchange(RValue expected, RValue desired, SourceLocation loc,
+                            cir::MemOrder success, cir::MemOrder failure,
+                            bool isWeak);
+
   /// Materialize an atomic r-value in atomic-layout memory.
   Address materializeRValue(RValue rvalue, mlir::Location loc) const;
 
@@ -484,6 +497,32 @@ RValue AtomicInfo::convertToValueOrAtomic(mlir::Value intVal,
   cgf.getBuilder().createStore(cgf.getLoc(loc), intVal, castTemp,
                                tempIsVolatile);
   return convertAtomicTempToRValue(temp, resultSlot, loc, asValue);
+}
+
+std::pair<RValue, mlir::Value> AtomicInfo::emitAtomicCompareExchange(
+    RValue expected, RValue desired, SourceLocation sourceLoc,
+    cir::MemOrder success, cir::MemOrder failure, bool isWeak) {
+  // If we've got a scalar value of the right size, try to avoid going
+  // through memory.
+  mlir::Value expectedVal = convertRValueToInt(expected, loc, /*cmpxchg=*/true);
+  mlir::Value desiredVal = convertRValueToInt(desired, loc, /*cmpxchg=*/true);
+
+  CIRGenBuilderTy &builder = cgf.getBuilder();
+  Address addr = getAtomicAddress();
+  if (addr.getElementType() != expectedVal.getType())
+    addr = addr.withElementType(builder, expectedVal.getType());
+
+  auto cmpxchg = cir::AtomicCmpXchgOp::create(
+      builder, loc, expectedVal.getType(), builder.getBoolTy(),
+      addr.getPointer(), expectedVal, desiredVal, success, failure,
+      cir::SyncScopeKind::System, builder.getAlignmentAttr(addr.getAlignment()),
+      isWeak, lvalue.isVolatileQualified());
+
+  // Okay, turn that back into the original value type.
+  RValue previous = convertToValueOrAtomic(
+      cmpxchg.getOld(), AggValueSlot::ignored(), sourceLoc, /*asValue=*/false,
+      /*cmpxchg=*/true);
+  return {previous, cmpxchg.getSuccess()};
 }
 
 /// Copy an r-value into memory as part of storing to an atomic type.
@@ -1829,6 +1868,62 @@ void CIRGenFunction::emitAtomicStore(RValue rvalue, LValue dest,
 
   cgm.errorNYI(loc, "emitAtomicStore: non-simple atomic lvalue");
   assert(!cir::MissingFeatures::opLoadStoreAtomic());
+}
+
+CIRGenFunction::AtomicUpdateResult CIRGenFunction::emitAtomicReadModifyWrite(
+    LValue lvalue, SourceLocation sourceLoc,
+    llvm::function_ref<mlir::Value(mlir::Value)> update) {
+  mlir::Location loc = getLoc(sourceLoc);
+  AtomicInfo atomics(*this, lvalue, loc);
+  QualType valueTy = atomics.getValueType();
+  assert(atomics.getEvaluationKind() == cir::TEK_Scalar &&
+         "Only scalars can be updated in place");
+
+  if (atomics.shouldUseLibCall()) {
+    assert(!cir::MissingFeatures::atomicUseLibCall());
+    cgm.errorNYI(sourceLoc, "emitAtomicReadModifyWrite: atomic lib call");
+    mlir::Value undef = getUndefRValue(valueTy).getValue();
+    return {undef, undef};
+  }
+
+  mlir::Value initial =
+      atomics
+          .emitAtomicLoad(AggValueSlot::ignored(), sourceLoc, /*asValue=*/true,
+                          cir::MemOrder::SequentiallyConsistent,
+                          lvalue.isVolatileQualified())
+          .getValue();
+
+  // The values outlive the region of the loop that computes them, so keep them
+  // in memory.
+  CharUnits valueAlign = getContext().getTypeAlignInChars(valueTy);
+  Address oldAddr =
+      createTempAlloca(initial.getType(), valueAlign, loc, "atomic-old");
+  Address newAddr =
+      createTempAlloca(initial.getType(), valueAlign, loc, "atomic-new");
+  builder.createStore(loc, initial, oldAddr);
+
+  builder.createDoWhile(
+      loc,
+      /*condBuilder=*/
+      [&](mlir::OpBuilder &, mlir::Location) {
+        mlir::Value oldValue = builder.createLoad(loc, oldAddr);
+        mlir::Value newValue = update(oldValue);
+        // The update has already reported an error if it has no result.
+        if (!newValue)
+          newValue = oldValue;
+        builder.createStore(loc, newValue, newAddr);
+        auto [observed, success] = atomics.emitAtomicCompareExchange(
+            RValue::get(oldValue), RValue::get(newValue), sourceLoc,
+            cir::MemOrder::SequentiallyConsistent,
+            cir::MemOrder::SequentiallyConsistent, /*isWeak=*/false);
+        // On success this is the value that was expected.
+        builder.createStore(loc, observed.getValue(), oldAddr);
+        builder.createCondition(builder.createNot(loc, success));
+      },
+      /*bodyBuilder=*/
+      [&](mlir::OpBuilder &, mlir::Location) { builder.createYield(loc); });
+
+  return {builder.createLoad(loc, oldAddr), builder.createLoad(loc, newAddr)};
 }
 
 void CIRGenFunction::emitAtomicInit(Expr *init, LValue dest) {

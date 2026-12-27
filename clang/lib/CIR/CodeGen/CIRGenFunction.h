@@ -2028,6 +2028,19 @@ public:
   void emitAtomicStore(RValue rvalue, LValue dest, cir::MemOrder order,
                        bool isVolatile, bool isInit);
 
+  /// The value of an atomic object before and after an update.
+  struct AtomicUpdateResult {
+    mlir::Value oldValue;
+    mlir::Value newValue;
+  };
+
+  /// Atomically replace the scalar in \p lvalue with the result of calling
+  /// \p update on its current value. This is a loop on a compare-exchange, for
+  /// the updates that a single read-modify-write operation cannot express.
+  AtomicUpdateResult emitAtomicReadModifyWrite(
+      LValue lvalue, SourceLocation loc,
+      llvm::function_ref<mlir::Value(mlir::Value)> update);
+
   /// An emitted atomic order or scope value with optional constant evaluation.
   struct EmittedOrderOrScope {
     mlir::Value value;
