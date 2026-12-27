@@ -2451,6 +2451,9 @@ public:
 
   mlir::LogicalResult emitGotoStmt(const clang::GotoStmt &s);
 
+  /// Emit a goto to \p label and continue in a new block.
+  void emitGotoLabel(mlir::Location loc, const LabelDecl *label);
+
   mlir::LogicalResult emitIndirectGotoStmt(const IndirectGotoStmt &s);
 
   void emitImplicitAssignmentOperatorBody(FunctionArgList &args);
