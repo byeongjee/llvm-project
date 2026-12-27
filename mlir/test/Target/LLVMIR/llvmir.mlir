@@ -1721,6 +1721,17 @@ llvm.func @atomicrmw(
   llvm.return
 }
 
+// CHECK-LABEL: @atomicrmw_integer_widths
+llvm.func @atomicrmw_integer_widths(%ptr : !llvm.ptr, %i8 : i8, %i128 : i128) {
+  // CHECK: atomicrmw add ptr %{{.*}}, i8 %{{.*}} monotonic
+  %0 = llvm.atomicrmw add %ptr, %i8 monotonic : !llvm.ptr, i8
+  // CHECK: atomicrmw add ptr %{{.*}}, i128 %{{.*}} seq_cst
+  %1 = llvm.atomicrmw add %ptr, %i128 seq_cst : !llvm.ptr, i128
+  // CHECK: atomicrmw umax ptr %{{.*}}, i128 %{{.*}} seq_cst
+  %2 = llvm.atomicrmw umax %ptr, %i128 seq_cst : !llvm.ptr, i128
+  llvm.return
+}
+
 // CHECK-LABEL: @cmpxchg
 llvm.func @cmpxchg(%ptr : !llvm.ptr, %cmp : i32, %val: i32) {
   // CHECK: cmpxchg ptr %{{.*}}, i32 %{{.*}}, i32 %{{.*}} acq_rel monotonic

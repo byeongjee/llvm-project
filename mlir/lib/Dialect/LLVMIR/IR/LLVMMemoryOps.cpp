@@ -504,10 +504,9 @@ LogicalResult AtomicRMWOp::verify() {
     if (!isTypeCompatibleWithAtomicOp(valType, dataLayout))
       return emitOpError("unexpected LLVM IR type for 'xchg' bin_op");
   } else {
-    auto intType = llvm::dyn_cast<IntegerType>(valType);
-    unsigned intBitWidth = intType ? intType.getWidth() : 0;
-    if (intBitWidth != 8 && intBitWidth != 16 && intBitWidth != 32 &&
-        intBitWidth != 64)
+    DataLayout dataLayout = DataLayout::closest(*this);
+    if (!isa<IntegerType>(valType) ||
+        !isTypeCompatibleWithAtomicOp(valType, dataLayout))
       return emitOpError("expected LLVM IR integer type");
   }
 
