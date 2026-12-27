@@ -2640,12 +2640,24 @@ mlir::Value ScalarExprEmitter::emitSub(const BinOpInfo &ops) {
   // Do the raw subtraction part.
   //
   // TODO(cir): note for LLVM lowering out of this; when expanding this into
-  // LLVM we shall take VLA's, division by element size, etc.
+  // LLVM we shall take division by element size, etc.
   //
   // See more in `EmitSub` in CGExprScalar.cpp.
   assert(!cir::MissingFeatures::llvmLoweringPtrDiffConsidersPointee());
-  return cir::PtrDiffOp::create(builder, cgf.getLoc(ops.loc), cgf.ptrDiffTy,
-                                ops.lhs, ops.rhs);
+  mlir::Value diff = cir::PtrDiffOp::create(builder, loc, cgf.ptrDiffTy,
+                                            ops.lhs, ops.rhs);
+
+  // A pointer to a variable-length array is represented as a pointer to the
+  // innermost non-VLA element type, so cir.ptr_diff counts those elements.
+  QualType elementType =
+      cast<BinaryOperator>(ops.e)->getLHS()->getType()->getPointeeType();
+  if (const VariableArrayType *vla =
+          cgf.getContext().getAsVariableArrayType(elementType)) {
+    mlir::Value numElements =
+        builder.createIntCast(cgf.getVLASize(vla).numElts, cgf.ptrDiffTy);
+    diff = builder.createDiv(loc, diff, numElements);
+  }
+  return diff;
 }
 
 mlir::Value ScalarExprEmitter::emitShl(const BinOpInfo &ops) {
