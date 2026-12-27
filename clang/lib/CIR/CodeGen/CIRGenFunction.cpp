@@ -493,6 +493,11 @@ static mlir::Value emitArgumentDemotion(CIRGenFunction &cgf, const VarDecl *var,
   if (value.getType() == ty)
     return value;
 
+  // The argument is converted as if by assignment (C17 6.9.1p10), so any
+  // nonzero value becomes true.
+  if (mlir::isa<cir::BoolType>(ty))
+    return cgf.getBuilder().createCast(cir::CastKind::int_to_bool, value, ty);
+
   assert((mlir::isa<cir::IntType>(ty) || cir::isAnyFloatingPointType(ty)) &&
          "unexpected promotion type");
 

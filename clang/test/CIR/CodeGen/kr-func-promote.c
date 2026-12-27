@@ -40,3 +40,23 @@ void bar(f) float f; {}
 // OGCG:   %[[F_PTR:.*]] = alloca float, align 4
 // OGCG:   %[[F:.*]] = fptrunc double %0 to float
 // OGCG:   store float %[[F]], ptr %[[F_PTR]], align 4
+
+// CIR: cir.func{{.*}}no_proto dso_local @baz(%arg0: !s32i
+// CIR:   %0 = cir.alloca "b" {{.*}} init : !cir.ptr<!cir.bool>
+// CIR:   %1 = cir.cast int_to_bool %arg0 : !s32i -> !cir.bool
+// CIR:   cir.store %1, %0 : !cir.bool, !cir.ptr<!cir.bool>
+// expected-warning@+1 {{a function definition without a prototype is deprecated}}
+void baz(b) _Bool b; {}
+
+// LLVM: define{{.*}} void @baz(i32 noundef %0)
+// LLVM:   %[[B_PTR:.*]] = alloca i8, align 1
+// LLVM:   %[[B:.*]] = icmp ne i32 %0, 0
+// LLVM:   %[[B_MEM:.*]] = zext i1 %[[B]] to i8
+// LLVM:   store i8 %[[B_MEM]], ptr %[[B_PTR]], align 1
+
+// OGCG: define{{.*}} void @baz(i32 noundef %0)
+// OGCG: entry:
+// OGCG:   %[[B_PTR:.*]] = alloca i8, align 1
+// OGCG:   %[[B:.*]] = trunc i32 %0 to i1
+// OGCG:   %[[B_MEM:.*]] = zext i1 %[[B]] to i8
+// OGCG:   store i8 %[[B_MEM]], ptr %[[B_PTR]], align 1
