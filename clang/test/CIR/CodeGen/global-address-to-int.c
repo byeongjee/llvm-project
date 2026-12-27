@@ -26,3 +26,8 @@ long arr_with_addr[] = { 1L, (long)&x };
 // CIR-SAME: #cir.const_array<[#cir.int<1> : !s64i, #cir.global_view<@x> : !s64i]>
 // CIR-SAME: : !cir.array<!s64i x 2>
 // LLVM: @arr_with_addr = global [2 x i64] [i64 1, i64 ptrtoint (ptr @x to i64)]
+
+long nested_with_addr[2][2] = { { (long)&x, 1L }, { 2L, 3L } };
+// CIR: cir.global external @nested_with_addr =
+// CIR-SAME: #cir.const_array<[#cir.global_view<@x> : !s64i, #cir.int<1> : !s64i]> : !cir.array<!s64i x 2>
+// LLVM: @nested_with_addr = global [2 x [2 x i64]] {{\[\[}}2 x i64] [i64 ptrtoint (ptr @x to i64), i64 1], [2 x i64] [i64 2, i64 3]]
