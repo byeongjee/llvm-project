@@ -2984,17 +2984,26 @@ public:
     ConditionalEvaluation *savedOutermostConditional;
     ConditionalEvaluation *savedHiddenOutermostConditional;
 
+    /// The full-expressions in the statement expression own their cleanups, so
+    /// a conditional in it must not open a cleanup scope that only the
+    /// enclosing full-expression closes: that scope would still be open when
+    /// the region of the statement expression ends.
+    cir::CleanupScopeOp savedFullExprCleanupScope;
+
   public:
     StmtExprEvaluation(CIRGenFunction &cgf)
         : cgf(cgf), savedOutermostConditional(cgf.outermostConditional),
-          savedHiddenOutermostConditional(cgf.hiddenOutermostConditional) {
+          savedHiddenOutermostConditional(cgf.hiddenOutermostConditional),
+          savedFullExprCleanupScope(cgf.currentFullExprCleanupScope) {
       cgf.outermostConditional = nullptr;
       cgf.hiddenOutermostConditional = nullptr;
+      cgf.currentFullExprCleanupScope = nullptr;
     }
 
     ~StmtExprEvaluation() {
       cgf.outermostConditional = savedOutermostConditional;
       cgf.hiddenOutermostConditional = savedHiddenOutermostConditional;
+      cgf.currentFullExprCleanupScope = savedFullExprCleanupScope;
     }
   };
 
