@@ -1,5 +1,6 @@
 // RUN: %clang_cc1 %s -fclangir -emit-cir -o - -triple=aarch64-unknown-linux-gnu -fctor-dtor-return-this -Wno-inaccessible-base | FileCheck --check-prefix=CIRRET %s
 // RUN: %clang_cc1 %s -fclangir -emit-cir -o - -triple=i686-unknown-linux-gnu -fctor-dtor-return-this -Wno-inaccessible-base | FileCheck --check-prefix=CIRRET %s
+// RUN: %clang_cc1 %s -fclangir -emit-cir -o - -triple=wasm32-unknown-unknown -Wno-inaccessible-base | FileCheck --check-prefix=CIRRET %s
 // RUN: %clang_cc1 %s -fclangir -emit-cir -o - -triple=x86_64-unknown-linux-gnu -Wno-inaccessible-base | FileCheck --check-prefix=CIRGEN %s
 // Make sure we attach the 'returned' attribute to the 'this' parameter of
 // constructors and destructors which return this (and only these cases)

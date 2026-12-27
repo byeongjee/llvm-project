@@ -170,21 +170,13 @@ static void emitDeclDestroy(CIRGenFunction &cgf, const VarDecl *vd,
   CIRGenModule &cgm = cgf.cgm;
   QualType type = vd->getType();
 
-  // Special-case non-array C++ destructors, if they have the right signature.
-  // Under some ABIs, destructors return this instead of void, and cannot be
-  // passed directly to __cxa_atexit if the target does not allow this
-  // mismatch.
+  // Special-case non-array C++ destructors. Under some ABIs, destructors return
+  // this instead of void, and cannot be passed directly to __cxa_atexit if the
+  // target does not allow this mismatch. LoweringPrepare creates the helper
+  // function which that requires, so the call is emitted here regardless.
   const CXXRecordDecl *record = type->getAsCXXRecordDecl();
-  bool canRegisterDestructor =
-      record && (!cgm.getCXXABI().hasThisReturn(
-                     GlobalDecl(record->getDestructor(), Dtor_Complete)) ||
-                 cgm.getCXXABI().canCallMismatchedFunctionType());
-
-  // If __cxa_atexit is disabled via a flag, a different helper function is
-  // generated elsewhere which uses atexit instead, and it takes the destructor
-  // directly.
   cir::FuncOp fnOp;
-  if (record && (canRegisterDestructor || cgm.getCodeGenOpts().CXAAtExit)) {
+  if (record) {
     assert(!record->hasTrivialDestructor());
     assert(!cir::MissingFeatures::openCL());
     CXXDestructorDecl *dtor = record->getDestructor();

@@ -173,12 +173,12 @@ std::unique_ptr<CIRCXXABI> createItaniumCXXABI(LowerModule &lm) {
     return std::make_unique<LowerARMCXXABI>(lm);
 
   case clang::TargetCXXABI::GenericMIPS:
+  case clang::TargetCXXABI::WebAssembly:
     return std::make_unique<LowerItaniumCXXABI>(
         lm,
         /*useARMMethodPtrABI=*/true,
         /*use32BitVTableOffsetABI=*/false);
 
-  case clang::TargetCXXABI::WebAssembly:
   case clang::TargetCXXABI::XL:
     // FIXME: these ABIS are not yet implemented by CIR. The error is reported
     // by consumers of LowerModule/CIRCXXABI when missing CIRCXXABI is
