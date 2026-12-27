@@ -68,8 +68,8 @@ cir::ConstantOp CIRGenBuilderTy::getConstInt(mlir::Location loc,
   bool isSigned = intVal.isSigned();
   unsigned width = intVal.getBitWidth();
   cir::IntType t = isSigned ? getSIntNTy(width) : getUIntNTy(width);
-  return getConstInt(loc, t,
-                     isSigned ? intVal.getSExtValue() : intVal.getZExtValue());
+  const llvm::APInt &value = intVal;
+  return cir::ConstantOp::create(*this, loc, cir::IntAttr::get(t, value));
 }
 
 cir::ConstantOp CIRGenBuilderTy::getConstInt(mlir::Location loc,
