@@ -1019,6 +1019,22 @@ func.func @atomicrmw_expected_int(%f32_ptr : !llvm.ptr, %f32 : f32) {
 
 // -----
 
+func.func @atomicrmw_int_not_a_byte(%ptr : !llvm.ptr, %i1 : i1) {
+  // expected-error@+1 {{expected LLVM IR integer type}}
+  %0 = llvm.atomicrmw _or %ptr, %i1 unordered : !llvm.ptr, i1
+  llvm.return
+}
+
+// -----
+
+func.func @atomicrmw_int_not_a_power_of_two(%ptr : !llvm.ptr, %i24 : i24) {
+  // expected-error@+1 {{expected LLVM IR integer type}}
+  %0 = llvm.atomicrmw add %ptr, %i24 unordered : !llvm.ptr, i24
+  llvm.return
+}
+
+// -----
+
 func.func @atomicrmw_expected_float_ignore_denormal_mode(%i32_ptr : !llvm.ptr, %i32 : i32) {
   // expected-error@+1 {{expected floating-point operation with 'ignore_denormal_mode'}}
   %0 = llvm.atomicrmw ignore_denormal_mode add %i32_ptr, %i32 monotonic : !llvm.ptr, i32
