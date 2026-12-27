@@ -678,12 +678,17 @@ cir::FuncOp LoweringPreparePass::buildRuntimeFunction(
     if (!hasDefaultFuncAttrs) {
       cir::setUnitAttr(f, cir::UnitAttrKind::RuntimeFunc);
     } else {
-      // Give the function the TU-wide target-cpu/target-features that CIRGen
-      // recorded on the module, as classic codegen does for every function.
+      // Give the function the TU-wide target-cpu/target-features and -pg
+      // attributes that CIRGen recorded on the module, as classic codegen does
+      // for every function.
       for (llvm::StringRef name :
            {cir::CIRDialect::getTargetCPUAttrName(),
             cir::CIRDialect::getTuneCPUAttrName(),
-            cir::CIRDialect::getTargetFeaturesAttrName()})
+            cir::CIRDialect::getTargetFeaturesAttrName(),
+            cir::CIRDialect::getInstrumentFunctionEntryInlinedAttrName(),
+            cir::CIRDialect::getFEntryCallAttrName(),
+            cir::CIRDialect::getMNopMCountAttrName(),
+            cir::CIRDialect::getMRecordMCountAttrName()})
         if (mlir::Attribute attr = mlirModule->getAttr(name))
           f->setAttr(name, attr);
     }

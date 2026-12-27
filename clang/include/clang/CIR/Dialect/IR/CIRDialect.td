@@ -156,6 +156,12 @@ defset list<CIR_NamedAttr> CIR_NamedAttrs = {
       : CIR_NamedAttr<"cir.instrument-function-entry-inlined">;
   def CIR_InstrumentFunctionExitInlinedAttrName
       : CIR_NamedAttr<"cir.instrument-function-exit-inlined">;
+  // The -mfentry, -mnop-mcount and -mrecord-mcount variants of -pg, which the
+  // LLVM backend implements. The value is "true" for the first and empty for
+  // the others.
+  def CIR_FEntryCallAttrName : CIR_NamedAttr<"cir.fentry-call">;
+  def CIR_MNopMCountAttrName : CIR_NamedAttr<"cir.mnop-mcount">;
+  def CIR_MRecordMCountAttrName : CIR_NamedAttr<"cir.mrecord-mcount">;
   def CIR_PartitionAttrName : CIR_NamedAttr<"partition">;
   def CIR_AMDGPUFlatWorkGroupSizeAttrName
       : CIR_NamedAttr<"cir.amdgpu-flat-work-group-size">;

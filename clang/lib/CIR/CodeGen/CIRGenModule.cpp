@@ -184,6 +184,10 @@ CIRGenModule::CIRGenModule(mlir::MLIRContext &mlirContext,
     for (const auto &[key, val] : defaultCPUAndFeatures)
       getModule()->setAttr(key, builder.getStringAttr(val));
 
+  // Generated functions are profiled too.
+  if (codeGenOpts.InstrumentForProfiling)
+    setProfilingAttributes(getModule());
+
   // If cxxabi was overridden via -fc++-abi, record it.
   if (langOpts.CXXABI)
     getModule()->setAttr(
@@ -1091,6 +1095,24 @@ bool CIRGenModule::getCPUAndFeaturesAttributes(
   // TODO(cir): add metadata for AArch64 Function Multi Versioning.
   assert(!cir::MissingFeatures::opFuncMultiVersioning());
   return addedAttr;
+}
+
+void CIRGenModule::setProfilingAttributes(mlir::Operation *op) {
+  // Emitting the mcount call here would affect optimizations such as inlining,
+  // so only name the function and let LLVM insert the call.
+  if (codeGenOpts.CallFEntry)
+    op->setAttr(cir::CIRDialect::getFEntryCallAttrName(),
+                builder.getStringAttr("true"));
+  else
+    op->setAttr(cir::CIRDialect::getInstrumentFunctionEntryInlinedAttrName(),
+                builder.getStringAttr(getTarget().getMCountName()));
+
+  if (codeGenOpts.MNopMCount)
+    op->setAttr(cir::CIRDialect::getMNopMCountAttrName(),
+                builder.getStringAttr(""));
+  if (codeGenOpts.RecordMCount)
+    op->setAttr(cir::CIRDialect::getMRecordMCountAttrName(),
+                builder.getStringAttr(""));
 }
 
 void CIRGenModule::setNonAliasAttributes(GlobalDecl gd, mlir::Operation *op) {

@@ -702,6 +702,18 @@ void CIRGenFunction::startFunction(GlobalDecl gd, QualType returnType,
   if (shouldInstrumentFunction())
     addInstrumentFunctionAttributes(cgm.getCodeGenOpts(), fn);
 
+  const CodeGenOptions &codeGenOpts = cgm.getCodeGenOpts();
+  if (codeGenOpts.InstrumentForProfiling &&
+      (!curFuncDecl || !curFuncDecl->hasAttr<NoInstrumentFunctionAttr>())) {
+    if (codeGenOpts.MNopMCount && !codeGenOpts.CallFEntry)
+      cgm.getDiags().Report(diag::err_opt_not_valid_without_opt)
+          << "-mnop-mcount" << "-mfentry";
+    if (codeGenOpts.RecordMCount && !codeGenOpts.CallFEntry)
+      cgm.getDiags().Report(diag::err_opt_not_valid_without_opt)
+          << "-mrecord-mcount" << "-mfentry";
+    cgm.setProfilingAttributes(fn);
+  }
+
   mlir::Block *entryBB = &fn.getBlocks().front();
   builder.setInsertionPointToStart(entryBB);
 
