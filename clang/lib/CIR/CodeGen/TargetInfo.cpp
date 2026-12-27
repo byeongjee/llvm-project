@@ -79,6 +79,18 @@ namespace {
 class AMDGPUABIInfo : public ABIInfo {
 public:
   AMDGPUABIInfo(CIRGenTypes &cgt) : ABIInfo(cgt) {}
+
+  cir::VectorType
+  getOptimalVectorMemoryType(cir::VectorType ty,
+                             const LangOptions &opt) const override {
+    // We have legal instructions for 96-bit so 3x32 can be supported.
+    // FIXME: This check should be a subtarget feature as technically SI doesn't
+    // support it.
+    if (ty.getFixedSize() == 3 &&
+        cgt.getCGModule().getDataLayout().getTypeSizeInBits(ty) == 96)
+      return ty;
+    return ABIInfo::getOptimalVectorMemoryType(ty, opt);
+  }
 };
 
 class AMDGPUTargetCIRGenInfo : public TargetCIRGenInfo {
@@ -189,6 +201,14 @@ clang::CIRGen::createX8664TargetCIRGenInfo(CIRGenTypes &cgt) {
 }
 
 ABIInfo::~ABIInfo() = default;
+
+cir::VectorType
+ABIInfo::getOptimalVectorMemoryType(cir::VectorType ty,
+                                    const LangOptions &opt) const {
+  if (ty.getFixedSize() == 3 && !opt.PreserveVec3Type)
+    return cir::VectorType::getFixed(ty.getElementType(), 4);
+  return ty;
+}
 
 bool TargetCIRGenInfo::isNoProtoCallVariadic(
     const FunctionNoProtoType *fnType) const {

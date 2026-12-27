@@ -35,6 +35,7 @@
 #include "clang/CodeGenUtils/ExprUtils.h"
 #include "clang/CodeGenUtils/RecordLayoutUtils.h"
 #include "clang/CodeGenUtils/TargetUtils.h"
+#include <numeric>
 #include <optional>
 
 using namespace clang;
@@ -578,13 +579,28 @@ void CIRGenFunction::emitStoreOfScalar(mlir::Value value, Address addr,
                                        TBAAAccessInfo tbaaInfo, bool isInit,
                                        bool isNontemporal) {
 
-  if (const auto *clangVecTy = ty->getAs<clang::VectorType>()) {
-    // Handle vectors of size 3 like size 4 for better performance.
-    // TODO(CIR): Use `ABIInfo::getOptimalVectorMemoryType` once it upstreamed
-    assert(!cir::MissingFeatures::cirgenABIInfo());
-    if (clangVecTy->getNumElements() == 3 && !getLangOpts().PreserveVec3Type)
-      cgm.errorNYI(addr.getPointer().getLoc(),
-                   "emitStoreOfScalar Vec3 & PreserveVec3Type disabled");
+  // Handles vectors of sizes that are likely to be expanded to a larger size
+  // to optimize performance.
+  if (const auto *clangVecTy = ty->getAs<clang::VectorType>();
+      clangVecTy && !clangVecTy->isPackedVectorBoolType(getContext())) {
+    auto vecTy = mlir::dyn_cast<cir::VectorType>(value.getType());
+    if (vecTy && !vecTy.isScalable()) {
+      cir::VectorType newVecTy =
+          cgm.getTargetCIRGenInfo().getABIInfo().getOptimalVectorMemoryType(
+              vecTy, getLangOpts());
+      if (vecTy != newVecTy) {
+        assert(currSrcLoc && "must pass in source location");
+        mlir::Location loc = getLoc(*currSrcLoc);
+        SmallVector<int64_t, 16> mask(newVecTy.getFixedSize(),
+                                      vecTy.getFixedSize());
+        std::iota(mask.begin(), mask.begin() + vecTy.getFixedSize(), 0);
+        // Use undef instead of poison for the padding lanes, to make sure no
+        // padding bits are poisoned, which may break coercion.
+        value = builder.createVecShuffle(loc, value,
+                                         getUndefConstant(loc, vecTy), mask);
+        addr = addr.withElementType(builder, newVecTy);
+      }
+    }
   }
 
   value = emitToMemory(value, ty);
@@ -873,12 +889,25 @@ mlir::Value CIRGenFunction::emitLoadOfScalar(Address addr, bool isVolatile,
   // Traditional LLVM codegen handles thread local separately, CIR handles
   // as part of getAddrOfGlobalVar (GetGlobalOp).
   mlir::Type eltTy = addr.getElementType();
-  if (const auto *clangVecTy = ty->getAs<clang::VectorType>()) {
-    // Handle vectors of size 3 like size 4 for better performance.
-    assert(!cir::MissingFeatures::cirgenABIInfo());
-    if (clangVecTy->getNumElements() == 3 && !getLangOpts().PreserveVec3Type)
-      cgm.errorNYI(addr.getPointer().getLoc(),
-                   "emitLoadOfScalar Vec3 & PreserveVec3Type disabled");
+  // Handles vectors of sizes that are likely to be expanded to a larger size
+  // to optimize performance.
+  if (const auto *clangVecTy = ty->getAs<clang::VectorType>();
+      clangVecTy && !clangVecTy->isPackedVectorBoolType(getContext())) {
+    auto vecTy = mlir::dyn_cast<cir::VectorType>(eltTy);
+    if (vecTy && !vecTy.isScalable()) {
+      cir::VectorType newVecTy =
+          cgm.getTargetCIRGenInfo().getABIInfo().getOptimalVectorMemoryType(
+              vecTy, getLangOpts());
+      if (vecTy != newVecTy) {
+        mlir::Location mlirLoc = getLoc(loc);
+        mlir::Value wide = builder.createLoad(
+            mlirLoc, addr.withElementType(builder, newVecTy), isVolatile);
+        SmallVector<int64_t, 16> mask(vecTy.getFixedSize());
+        std::iota(mask.begin(), mask.end(), 0);
+        return emitFromMemory(builder.createVecShuffle(mlirLoc, wide, mask),
+                              ty);
+      }
+    }
   }
 
   LValue atomicLValue = LValue::makeAddr(addr, ty, baseInfo, tbaaInfo);

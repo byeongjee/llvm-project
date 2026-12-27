@@ -180,7 +180,6 @@ struct MissingFeatures {
   static bool cgCapturedStmtInfo() { return false; }
   static bool countedBySize() { return false; }
   static bool checkBitfieldClipping() { return false; }
-  static bool cirgenABIInfo() { return false; }
   static bool cleanupAfterErrorDiags() { return false; }
   static bool cleanupsToDeactivate() { return false; }
   static bool constEmitterArrayILE() { return false; }
