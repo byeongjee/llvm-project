@@ -1165,8 +1165,14 @@ static LValue emitFunctionDeclLValue(CIRGenFunction &cgf, const Expr *e,
     addr = cir::GetGlobalOp::create(cgf.getBuilder(), loc, ptrTy,
                                     funcOp.getSymName());
 
-  if (funcOp.getFunctionType() != cgf.convertType(fd->getType())) {
-    fnTy = cgf.convertType(fd->getType());
+  // The expression can have another type than the declaration it names. A
+  // function defined with an identifier list has parameter types, but an
+  // expression naming it has a type without a prototype.
+  QualType exprTy =
+      e->getType()->isFunctionType() ? e->getType() : fd->getType();
+  mlir::Type exprFnTy = cgf.convertType(exprTy);
+  if (exprFnTy != fnTy) {
+    fnTy = exprFnTy;
     ptrTy = cir::PointerType::get(fnTy, fnAddrSpace);
 
     addr = cir::CastOp::create(cgf.getBuilder(), addr.getLoc(), ptrTy,
