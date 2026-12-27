@@ -152,6 +152,12 @@ defset list<CIR_NamedAttr> CIR_NamedAttrs = {
   def CIR_AMDGPUIEEEAttrName : CIR_NamedAttr<"cir.amdgpu-ieee">;
   def CIR_AMDGPUExpandWaitcntProfilingAttrName
       : CIR_NamedAttr<"cir.amdgpu-expand-waitcnt-profiling">;
+  def CIR_WasmImportModuleAttrName : CIR_NamedAttr<"cir.wasm-import-module">;
+  def CIR_WasmImportNameAttrName : CIR_NamedAttr<"cir.wasm-import-name">;
+  def CIR_WasmExportNameAttrName : CIR_NamedAttr<"cir.wasm-export-name">;
+  // Marks a declaration without a prototype. The WebAssembly backend takes the
+  // signature of such a function from its calls.
+  def CIR_NoPrototypeAttrName : CIR_NamedUnitAttr<"no-prototype">;
   // Raw bytes of the device-side fat binary, read by CIRGen so LoweringPrepare
   // can build the runtime-registration globals without doing file I/O.
   def CIR_CUDADeviceBinaryAttrName : CIR_NamedAttr<"cir.cu.device_binary">;

@@ -501,6 +501,10 @@ const TargetCIRGenInfo &CIRGenModule::getTargetCIRGenInfo() {
     theTargetCIRGenInfo = createSystemZTargetCIRGenInfo(genTypes);
     return *theTargetCIRGenInfo;
   }
+  case llvm::Triple::wasm32:
+  case llvm::Triple::wasm64:
+    theTargetCIRGenInfo = createWebAssemblyTargetCIRGenInfo(genTypes);
+    return *theTargetCIRGenInfo;
   }
 }
 

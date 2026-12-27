@@ -64,6 +64,7 @@ add_clang_library(clangCIR
   Targets/NVPTX.cpp
   Targets/SPIRV.cpp
   Targets/SystemZ.cpp
+  Targets/WebAssembly.cpp
 
   DISABLE_PCH_REUSE # PCH contains private headers
   PRECOMPILE_HEADERS
