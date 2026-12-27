@@ -694,10 +694,11 @@ static std::optional<mlir::Attribute> lowerConstRecordMemberAttr(
 // We can do so if:
 // 1- Packing it won't change any of the field offsets.
 // 2- the non-padded struct would add padding beyond the
-// flexible array member.  We don't pack if the flexible array member manages
-// to not cause trailing padding.
+// flexible array member and beyond the size of the declared type.  We don't
+// pack if the flexible array member manages to not cause such trailing padding.
 static bool shouldPackFAMStruct(const mlir::DataLayout &dataLayout,
-                                llvm::ArrayRef<mlir::Type> members) {
+                                llvm::ArrayRef<mlir::Type> members,
+                                uint64_t declaredSize) {
   uint64_t maxAlign = 1;
   uint64_t totalSize = 0;
   for (mlir::Type member : members) {
@@ -710,7 +711,7 @@ static bool shouldPackFAMStruct(const mlir::DataLayout &dataLayout,
 
     totalSize += size;
   }
-  return llvm::alignTo(totalSize, maxAlign) != totalSize;
+  return llvm::alignTo(totalSize, maxAlign) > std::max(totalSize, declaredSize);
 }
 
 // CIR supports flexible-array-members in its struct types. That is, a
@@ -740,6 +741,7 @@ static mlir::Type adjustGlobalStructTypeForInit(
   llvm::SmallVector<mlir::Type> origBody{structTy.getBody()};
   llvm::SmallVector<mlir::Type> newBody{};
   bool packed = structTy.isPacked();
+  uint64_t declaredSize = dataLayout.getTypeSize(structTy).getFixedValue();
   uint64_t curOffset = 0;
   bool changed = false;
 
@@ -795,20 +797,24 @@ static mlir::Type adjustGlobalStructTypeForInit(
   // arbitrary number of elements. A ConstRecordAttr can be created with one of
   // these, and our verifier allows it. However, the LLVM implementation does
   // NOT permit this, so we widen that trailing member to the initializer's
-  // array type (packing the struct if that changes the layout).
+  // array type (packing the struct if that changes the layout). Padding members
+  // may follow the flexible array in the type, but take no part in the
+  // constant.
   bool widenedFAM = false;
-  if (auto fam =
-          mlir::dyn_cast<mlir::LLVM::LLVMArrayType>(structTy.getBody().back());
+  if (auto fam = mlir::dyn_cast<mlir::LLVM::LLVMArrayType>(
+          structTy.getBody()[initMembers.size() - 1]);
       fam && fam.getNumElements() == 0) {
     mlir::Type lastInitType =
         mlir::cast<mlir::TypedAttr>(initMembers.back()).getType();
     if (mlir::cast<cir::ArrayType>(lastInitType).getSize() != 0) {
+      curOffset -= dataLayout.getTypeSize(newBody.back()).getFixedValue();
       newBody.back() = adjustGlobalTypeForInit(
           converter.convertType(lastInitType), initMembers.back(), converter,
           dataLayout, failedType);
       if (!newBody.back())
         return {};
-      packed = packed || shouldPackFAMStruct(dataLayout, newBody);
+      curOffset += dataLayout.getTypeSize(newBody.back()).getFixedValue();
+      packed = packed || shouldPackFAMStruct(dataLayout, newBody, declaredSize);
       widenedFAM = true;
       changed = true;
     }
@@ -818,17 +824,13 @@ static mlir::Type adjustGlobalStructTypeForInit(
     return structTy;
 
   // We've likely reduced the alignment, so make sure we put padding 'behind'
-  // it.  We can skip this in the FAM case, since a Flexible array member is not
-  // allowed to be initialized unless it is the 'last' element.  So it doesn't
-  // need to be padded out.
-  if (!widenedFAM) {
-    uint64_t declaredSize = dataLayout.getTypeSize(structTy).getFixedValue();
-    assert(curOffset <= declaredSize && "body bigger than type?");
-    if (curOffset < declaredSize)
-      newBody.push_back(mlir::LLVM::LLVMArrayType::get(
-          mlir::IntegerType::get(structTy.getContext(), 8),
-          declaredSize - curOffset));
-  }
+  // it.  An initialized flexible array makes the body bigger than the type,
+  // unless it ends within the tail padding of the type.
+  assert((widenedFAM || curOffset <= declaredSize) && "body bigger than type?");
+  if (curOffset < declaredSize)
+    newBody.push_back(mlir::LLVM::LLVMArrayType::get(
+        mlir::IntegerType::get(structTy.getContext(), 8),
+        declaredSize - curOffset));
 
   return mlir::LLVM::LLVMStructType::getLiteral(structTy.getContext(), newBody,
                                                 packed);

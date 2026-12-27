@@ -93,3 +93,13 @@ cir.global external @fam_wrong_elt = #cir.const_record<{#cir.int<3> : !s32i, #ci
 // is zero-length; a non-zero-length array still requires an exact type match.
 // expected-error @below {{element at index 1 has type '!cir.array<!cir.int<s, 8> x 3>' but the expected type for this element is '!cir.array<!cir.int<s, 8> x 2>'}}
 cir.global external @not_zero_len = #cir.const_record<{#cir.int<3> : !s32i, #cir.const_array<[#cir.int<97> : !s8i, #cir.int<98> : !s8i, #cir.int<99> : !s8i]> : !cir.array<!s8i x 3>}> : !rec_F
+
+// -----
+
+!s8i = !cir.int<s, 8>
+!s32i = !cir.int<s, 32>
+!rec_D = !cir.struct<"D" {data !s32i, data !cir.array<!s8i x 0>, data !s32i}>
+
+// Only padding members may be left out after an initialized flexible array.
+// expected-error @below {{number of elements must match}}
+cir.global external @fam_before_data = #cir.const_record<{#cir.int<3> : !s32i, #cir.zero : !cir.array<!s8i x 2>}> : !rec_D
