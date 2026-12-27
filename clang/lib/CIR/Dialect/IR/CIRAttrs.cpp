@@ -1212,6 +1212,7 @@ Attribute RecordLayoutAttr::parse(AsmParser &parser, Type odsType) {
   uint64_t unadjustedAlign = *recordAlign;
   bool transparentUnion = false;
   bool flexibleArrayMember = false;
+  SmallVector<uint64_t> atomicMembers;
   while (succeeded(parser.parseOptionalComma())) {
     if (succeeded(parser.parseOptionalKeyword("unadjusted_align"))) {
       if (parser.parseEqual())
@@ -1240,9 +1241,19 @@ Attribute RecordLayoutAttr::parse(AsmParser &parser, Type odsType) {
       flexibleArrayMember = *parsed;
       continue;
     }
+    if (succeeded(parser.parseOptionalKeyword("atomic_members"))) {
+      auto parseIndex = [&]() -> ParseResult {
+        return parser.parseInteger(atomicMembers.emplace_back());
+      };
+      atomicMembers.clear();
+      if (parser.parseEqual() || parser.parseCommaSeparatedList(
+                                     AsmParser::Delimiter::Square, parseIndex))
+        return {};
+      continue;
+    }
     parser.emitError(parser.getCurrentLocation(),
-                     "expected unadjusted_align, transparent_union or "
-                     "flexible_array_member");
+                     "expected unadjusted_align, transparent_union, "
+                     "flexible_array_member or atomic_members");
     return {};
   }
 
@@ -1250,7 +1261,8 @@ Attribute RecordLayoutAttr::parse(AsmParser &parser, Type odsType) {
     return {};
   return parser.getChecked<RecordLayoutAttr>(
       loc, parser.getContext(), *kind, *hasTrivialDtor, *recordAlign,
-      unadjustedAlign, transparentUnion, flexibleArrayMember);
+      unadjustedAlign, transparentUnion, flexibleArrayMember,
+      llvm::ArrayRef<uint64_t>(atomicMembers));
 }
 
 void RecordLayoutAttr::print(AsmPrinter &printer) const {
@@ -1272,6 +1284,11 @@ void RecordLayoutAttr::print(AsmPrinter &printer) const {
   if (getFlexibleArrayMember()) {
     printer << ", flexible_array_member = ";
     printer.printStrippedAttrOrType(getFlexibleArrayMember());
+  }
+  if (!getAtomicMembers().empty()) {
+    printer << ", atomic_members = [";
+    llvm::interleaveComma(getAtomicMembers(), printer);
+    printer << ']';
   }
   printer << '>';
 }

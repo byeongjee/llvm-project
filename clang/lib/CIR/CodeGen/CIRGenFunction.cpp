@@ -376,6 +376,24 @@ void CIRGenFunction::LexicalScope::cleanup() {
   }
 }
 
+mlir::Value CIRGenFunction::emitLoadOfReturnSlot(mlir::Location loc) {
+  auto retAlloca = mlir::cast<cir::AllocaOp>(fnRetAlloca->getDefiningOp());
+  mlir::Value value =
+      mlir::isa<cir::CUDADeviceSurfaceType>(retAlloca.getAllocaType())
+          ? builder.createLoad(
+                loc, Address(*fnRetAlloca, returnValue.getAlignment()))
+          : cir::LoadOp::create(builder, loc, retAlloca.getAllocaType(),
+                                *fnRetAlloca);
+
+  // An atomic bool is returned as an integer.
+  mlir::Type retTy =
+      mlir::cast<cir::FuncOp>(curFn).getFunctionType().getReturnType();
+  if (mlir::isa<cir::BoolType>(value.getType()) &&
+      mlir::isa<cir::IntType>(retTy))
+    value = builder.createBoolToInt(value, retTy);
+  return value;
+}
+
 cir::ReturnOp CIRGenFunction::LexicalScope::emitReturn(mlir::Location loc) {
   CIRGenBuilderTy &builder = cgf.getBuilder();
 
@@ -386,16 +404,7 @@ cir::ReturnOp CIRGenFunction::LexicalScope::emitReturn(mlir::Location loc) {
     // Load the value from the return slot and return it. Like classic
     // codegen's EmitFunctionEpilog, the cir-forward-return-slot pass later
     // returns the stored value directly and drops the slot.
-    auto value =
-        mlir::isa<cir::CUDADeviceSurfaceType>(
-            fn.getFunctionType().getReturnType())
-            ? builder.createLoad(loc, Address(*cgf.fnRetAlloca,
-                                              cgf.returnValue.getAlignment()))
-            : cir::LoadOp::create(builder, loc,
-                                  fn.getFunctionType().getReturnType(),
-                                  *cgf.fnRetAlloca);
-    return cir::ReturnOp::create(builder, loc,
-                                 llvm::ArrayRef(value.getResult()));
+    return cir::ReturnOp::create(builder, loc, {cgf.emitLoadOfReturnSlot(loc)});
   }
   return cir::ReturnOp::create(builder, loc);
 }
@@ -507,6 +516,24 @@ static mlir::Value emitArgumentDemotion(CIRGenFunction &cgf, const VarDecl *var,
   return cgf.getBuilder().createFloatingCast(value, ty);
 }
 
+void CIRGenFunction::emitAtomicParamInit(QualType type, mlir::Value value,
+                                         Address addr, SourceLocation loc) {
+  SourceLocRAIIObject locRAII(*this, loc);
+  LValue dest = makeAddrLValue(addr, type);
+  if (mlir::isa<cir::ComplexType>(value.getType())) {
+    emitStoreOfComplex(getLoc(loc), value, dest, /*isInit=*/true);
+    return;
+  }
+
+  // An atomic bool is passed as an integer.
+  mlir::Type objectTy = addr.getElementType();
+  if (mlir::isa<cir::BoolType>(objectTy) &&
+      mlir::isa<cir::IntType>(value.getType()))
+    value = builder.createCast(getLoc(loc), cir::CastKind::int_to_bool, value,
+                               objectTy);
+  emitStoreOfScalar(value, dest, /*isInit=*/true);
+}
+
 void CIRGenFunction::emitFunctionProlog(const FunctionArgList &args,
                                         mlir::Block *entryBB,
                                         const FunctionDecl *fd,
@@ -557,14 +584,19 @@ void CIRGenFunction::emitFunctionProlog(const FunctionArgList &args,
     // Location of the store to the param storage tracked as beginning of
     // the function body.
     mlir::Location fnBodyBegin = getLoc(bodyBeginLoc);
-    cir::StoreOp store =
-        mlir::isa<cir::CUDADeviceSurfaceType>(paramVal.getType())
-            ? builder.createStore(fnBodyBegin, paramVal, addr)
-            : builder.CIRBaseBuilderTy::createStore(fnBodyBegin, paramVal,
-                                                    addr.getPointer());
-    if (hasScalarEvaluationKind(paramVar->getType()))
-      decorateOperationWithTBAA(store,
-                                cgm.getTBAAAccessInfo(paramVar->getType()));
+    if (paramVar->getType()->isAtomicType() &&
+        !mlir::isa<cir::RecordType>(paramVal.getType())) {
+      emitAtomicParamInit(paramVar->getType(), paramVal, addr, bodyBeginLoc);
+    } else {
+      cir::StoreOp store =
+          mlir::isa<cir::CUDADeviceSurfaceType>(paramVal.getType())
+              ? builder.createStore(fnBodyBegin, paramVal, addr)
+              : builder.CIRBaseBuilderTy::createStore(fnBodyBegin, paramVal,
+                                                      addr.getPointer());
+      if (hasScalarEvaluationKind(paramVar->getType()))
+        decorateOperationWithTBAA(store,
+                                  cgm.getTBAAAccessInfo(paramVar->getType()));
+    }
 
     if (paramVar->hasAttr<AnnotateAttr>())
       emitVarAnnotations(paramVar, addr.getPointer());

@@ -28,3 +28,14 @@ module attributes {
                            unadjusted_align = 3>}
 } {
 }
+
+// -----
+
+module attributes {
+  cir.record_layouts = {
+    S = #cir.record_layout<arg_passing_kind = can_pass_in_regs,
+                           has_trivial_dtor = true, record_align = 4,
+                           // expected-error @below {{expected unadjusted_align, transparent_union, flexible_array_member or atomic_members}}
+                           no_such_field = 3>}
+} {
+}

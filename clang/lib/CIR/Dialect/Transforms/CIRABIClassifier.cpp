@@ -61,6 +61,13 @@ static bool recordHasFlexibleArrayMember(ModuleOp modOp,
   return layout && layout.getFlexibleArrayMember();
 }
 
+/// The indices of the record's members that are declared atomic.
+static llvm::ArrayRef<uint64_t> recordAtomicMembers(ModuleOp modOp,
+                                                    cir::RecordType recTy) {
+  auto layout = cir::tryGetRecordLayout(modOp, recTy.getName());
+  return layout ? layout.getAtomicMembers() : llvm::ArrayRef<uint64_t>{};
+}
+
 /// Whether the classifier could give this type the SSEUP class, looking
 /// through arrays and records at the types they hold.
 static bool mayReachSseUp(mlir::Type ty, const DataLayout &dl) {
@@ -330,6 +337,26 @@ static mlir::Type abiTypeToCIR(const llvm::abi::Type *ty, MLIRContext *ctx) {
             ctx, fieldTypes, /*packed=*/false,
             /*is_class=*/false, cir::RecordType::getAllDataKinds(fieldTypes));
       })
+      .Case([&](const llvm::abi::AtomicType *atomicTy) -> mlir::Type {
+        // An atomic type wider than its value holds padding behind the value,
+        // as CIRGen lays it out.
+        const llvm::abi::Type *valueTy = atomicTy->getValueType();
+        mlir::Type valueCIR = abiTypeToCIR(valueTy, ctx);
+        if (!valueCIR)
+          return nullptr;
+        uint64_t valueBits = valueTy->getTypeAllocSize().getFixedValue() * 8;
+        uint64_t atomicBits = atomicTy->getSizeInBits().getFixedValue();
+        if (valueBits >= atomicBits)
+          return valueCIR;
+        auto byteTy = cir::IntType::get(ctx, 8, /*isSigned=*/true);
+        mlir::Type members[] = {
+            valueCIR,
+            cir::ArrayType::get(byteTy, (atomicBits - valueBits) / 8)};
+        cir::RecordMemberKind kinds[] = {cir::RecordMemberKind::Data,
+                                         cir::RecordMemberKind::Pad};
+        return cir::StructType::get(ctx, members, /*packed=*/false,
+                                    /*is_class=*/false, kinds);
+      })
       .Default([](const llvm::abi::Type *) -> mlir::Type { return nullptr; });
 }
 
@@ -350,6 +377,48 @@ static mlir::Type getABIVectorElementForm(mlir::Type ty) {
         cir::IntType::get(ty.getContext(), 8, /*isSigned=*/false),
         vecTy.getSize(), vecTy.getKind());
   return ty;
+}
+
+static const llvm::abi::Type *mapCIRType(mlir::Type type,
+                                         mlir::abi::ABITypeMapper &typeMapper,
+                                         const DataLayout &dl,
+                                         const cir::CIRDataLayout &cirDL,
+                                         ModuleOp modOp);
+
+/// Map \p type, the CIR type CIRGen gives an `_Atomic` type, to an
+/// llvm::abi::AtomicType aligned to \p align.  An atomic type of the same size
+/// as its value has the CIR type of the value.  A larger one is an unnamed
+/// record of the value and its padding.  A record the source declares always
+/// has a name, so it cannot be mistaken for one.
+static const llvm::abi::Type *
+mapAtomicType(mlir::Type type, llvm::Align align,
+              mlir::abi::ABITypeMapper &typeMapper, const DataLayout &dl,
+              const cir::CIRDataLayout &cirDL, ModuleOp modOp) {
+  mlir::Type valueTy = type;
+  if (auto recTy = dyn_cast<cir::StructType>(type);
+      recTy && !recTy.getName() && recTy.getNumElements() == 2 &&
+      recTy.getMemberKinds()[1] == cir::RecordMemberKind::Pad)
+    valueTy = recTy.getMembers()[0];
+  return typeMapper.getTypeBuilder().getAtomicType(
+      mapCIRType(valueTy, typeMapper, dl, cirDL, modOp),
+      dl.getTypeSizeInBits(type).getFixedValue(), align);
+}
+
+/// Map \p type, the type of a record member declared atomic or as an array of
+/// atomic elements.
+static const llvm::abi::Type *
+mapAtomicMemberType(mlir::Type type, mlir::abi::ABITypeMapper &typeMapper,
+                    const DataLayout &dl, const cir::CIRDataLayout &cirDL,
+                    ModuleOp modOp) {
+  if (auto arrTy = dyn_cast<cir::ArrayType>(type))
+    return typeMapper.getTypeBuilder().getArrayType(
+        mapAtomicMemberType(arrTy.getElementType(), typeMapper, dl, cirDL,
+                            modOp),
+        arrTy.getSize(), dl.getTypeSizeInBits(type).getFixedValue());
+  // The record's own layout says where its members are, so the alignment the
+  // atomic type may have beyond its value's is not needed here.
+  return mapAtomicType(type, llvm::Align(cirDL.getTypeLanguageAlignment(type)),
+                       typeMapper, dl, cirDL, modOp);
 }
 
 /// Map a CIR type to an llvm::abi::Type.  classifySignature pre-filters
@@ -482,6 +551,14 @@ static const llvm::abi::Type *mapCIRType(mlir::Type type,
         SmallVector<llvm::abi::FieldInfo> fields;
         fields.reserve(recTy.getMembers().size());
 
+        llvm::ArrayRef<uint64_t> atomicMembers =
+            recordAtomicMembers(modOp, recTy);
+        auto mapMember = [&](mlir::Type memberTy, uint64_t idx) {
+          if (llvm::is_contained(atomicMembers, idx))
+            return mapAtomicMemberType(memberTy, typeMapper, dl, cirDL, modOp);
+          return mapCIRType(memberTy, typeMapper, dl, cirDL, modOp);
+        };
+
         // The classifier reads one entry per source bit-field, so a unit is
         // spread back out into the fields it holds.  The targets classified
         // here are little-endian, so the unit's first byte holds the first of
@@ -539,7 +616,7 @@ static const llvm::abi::Type *mapCIRType(mlir::Type type,
           assert(!llvm::is_contained(recTy.getMemberKinds(),
                                      cir::RecordMemberKind::Pad) &&
                  "a union member cannot be marked pad");
-          for (mlir::Type variantTy : recTy.getMembers()) {
+          for (auto [idx, variantTy] : llvm::enumerate(recTy.getMembers())) {
             if (auto bfTy = dyn_cast<cir::BitFieldType>(variantTy)) {
               // A variant that is an unnamed bit-field holds data all the
               // same, so it is flagged rather than skipped, as in the struct
@@ -550,8 +627,7 @@ static const llvm::abi::Type *mapCIRType(mlir::Type type,
             if (dl.getTypeSizeInBits(variantTy).getFixedValue() == 0 ||
                 memberIsEmptyRecord(variantTy))
               continue;
-            fields.push_back(llvm::abi::FieldInfo(
-                mapCIRType(variantTy, typeMapper, dl, cirDL, modOp)));
+            fields.push_back(llvm::abi::FieldInfo(mapMember(variantTy, idx)));
           }
           return tb.getUnionType(fields, sizeBits, align, unadjustedAlign,
                                  llvm::abi::StructPacking::Default, flags);
@@ -581,8 +657,7 @@ static const llvm::abi::Type *mapCIRType(mlir::Type type,
                  "an empty-for-ABI member must not reach the classifier as an "
                  "unnamed bit-field");
           fields.push_back(llvm::abi::FieldInfo(
-              mapCIRType(fieldTy, typeMapper, dl, cirDL, modOp),
-              recTy.getElementOffset(dl, idx) * 8,
+              mapMember(fieldTy, idx), recTy.getElementOffset(dl, idx) * 8,
               /*IsBitField=*/isUnnamed, isUnnamed ? widthBits : 0,
               /*IsUnnamedBitField=*/isUnnamed));
         }
@@ -630,10 +705,11 @@ static bool coerceKeepsScalarValue(mlir::Type origTy,
 /// canFlatten is set, passes each field of the struct as a separate argument.
 /// When the classifier names no coerce type, a record that can be flattened is
 /// coerced to its own type, a _Complex to its {real, imag} pair, and any other
-/// value, including an SVE tuple, passes unchanged.
+/// value, including an SVE tuple, passes unchanged.  \p origAbiTy is the type
+/// the classifier was given for the value.
 static mlir::FailureOr<ArgClassification>
 convertDirectArgInfo(const llvm::abi::ArgInfo &info, MLIRContext *ctx,
-                     mlir::Type origTy) {
+                     mlir::Type origTy, const llvm::abi::Type *origAbiTy) {
   assert(origTy && "a Direct value must have a type");
   unsigned offset = info.getDirectOffset();
   llvm::MaybeAlign align = info.getDirectAlign();
@@ -649,6 +725,10 @@ convertDirectArgInfo(const llvm::abi::ArgInfo &info, MLIRContext *ctx,
   };
 
   const llvm::abi::Type *coercedAbiTy = info.getCoerceToType();
+  // Naming an atomic value's own type is the same as naming no type, since CIR
+  // has no atomic type to coerce the value to.
+  if (coercedAbiTy == origAbiTy && isa<llvm::abi::AtomicType>(origAbiTy))
+    coercedAbiTy = nullptr;
   if (!coercedAbiTy) {
     // A record the classifier allows to be flattened is coerced to its own
     // type, so that its fields are passed as separate arguments.  A union is
@@ -755,9 +835,9 @@ convertDirectArgInfo(const llvm::abi::ArgInfo &info, MLIRContext *ctx,
 /// coercion this bridge cannot represent, which the caller reports as NYI.
 static mlir::FailureOr<ArgClassification>
 convertABIArgInfo(const llvm::abi::ArgInfo &info, MLIRContext *ctx,
-                  mlir::Type origTy) {
+                  mlir::Type origTy, const llvm::abi::Type *origAbiTy) {
   if (info.isDirect())
-    return convertDirectArgInfo(info, ctx, origTy);
+    return convertDirectArgInfo(info, ctx, origTy, origAbiTy);
   // An extended value is always read from byte 0 of its own storage, so
   // there is no offset to honor here.
   if (info.isExtend()) {
@@ -800,13 +880,15 @@ static llvm::abi::RequiredArgs requiredArgs(cir::FuncType fnTy) {
 /// pointer's pointee FuncType).  \p required marks where the declared
 /// parameters in \p inputs end.  The classifier treats every argument past that
 /// point as passed through an ellipsis.  \p callConv is the calling convention
-/// the signature is classified under.  Returns failure and emits an NYI
+/// the signature is classified under.  \p atomics gives the return value and
+/// the arguments that are declared atomic.  Returns failure and emits an NYI
 /// error via \p emitError if the signature uses a type the bridge does not
 /// handle yet.
 mlir::FailureOr<FunctionClassification>
 CIRABIClassifierCommon::classifySignature(
     mlir::Type retCIR, mlir::TypeRange inputs, llvm::abi::RequiredArgs required,
     const llvm::abi::TargetInfo &targetInfo, llvm::CallingConv::ID callConv,
+    const AtomicSignature &atomics,
     llvm::function_ref<mlir::InFlightDiagnostic()> emitError) {
   assert(retCIR && "signature return type must be non-null");
   assert((!required.allowsOptionalArgs() ||
@@ -836,12 +918,19 @@ CIRABIClassifierCommon::classifySignature(
     if (reject(a))
       return mlir::failure();
 
+  auto mapValueType = [&](mlir::Type t, llvm::MaybeAlign atomicAlign) {
+    if (atomicAlign)
+      return mapAtomicType(t, *atomicAlign, typeMapper, dl, cirDataLayout,
+                           modOp);
+    return mapCIRType(t, typeMapper, dl, cirDataLayout, modOp);
+  };
   const llvm::abi::Type *retAbi =
       voidRet ? typeMapper.getTypeBuilder().getVoidType()
-              : mapCIRType(retCIR, typeMapper, dl, cirDataLayout, modOp);
+              : mapValueType(retCIR, atomics.ret);
   SmallVector<const llvm::abi::Type *> argAbi;
-  for (mlir::Type a : inputs)
-    argAbi.push_back(mapCIRType(a, typeMapper, dl, cirDataLayout, modOp));
+  for (auto [idx, a] : llvm::enumerate(inputs))
+    argAbi.push_back(mapValueType(
+        a, idx < atomics.args.size() ? atomics.args[idx] : llvm::MaybeAlign()));
 
   std::unique_ptr<llvm::abi::FunctionInfo> fi =
       llvm::abi::FunctionInfo::create(callConv, retAbi, argAbi, required);
@@ -859,7 +948,7 @@ CIRABIClassifierCommon::classifySignature(
   fc.returnsVoid = voidRet;
   mlir::Type origRet = voidRet ? mlir::Type() : retCIR;
   mlir::FailureOr<ArgClassification> retAc =
-      convertABIArgInfo(fi->getReturnInfo(), ctx, origRet);
+      convertABIArgInfo(fi->getReturnInfo(), ctx, origRet, retAbi);
   if (failed(retAc)) {
     nyiCoercion(retCIR);
     return mlir::failure();
@@ -869,7 +958,7 @@ CIRABIClassifierCommon::classifySignature(
     mlir::Type origArg = inputs[i];
     const llvm::abi::ArgInfo &argInfo = fi->getArgInfo(i).Info;
     mlir::FailureOr<ArgClassification> ac =
-        convertABIArgInfo(argInfo, ctx, origArg);
+        convertABIArgInfo(argInfo, ctx, origArg, argAbi[i]);
     if (failed(ac)) {
       nyiCoercion(origArg);
       return mlir::failure();
@@ -911,6 +1000,32 @@ llvm::CallingConv::ID cir::convertCallingConv(cir::CallingConv cc) {
   return llvm::CallingConv::C;
 }
 
+/// The alignment the `cir.atomic_align` attribute gives the value at \p idx of
+/// \p attrs, an operation's argument or result attributes, or nothing for a
+/// value that is not atomic.
+static llvm::MaybeAlign getAtomicAlign(mlir::ArrayAttr attrs, unsigned idx) {
+  if (!attrs || idx >= attrs.size())
+    return {};
+  auto align =
+      cast<mlir::DictionaryAttr>(attrs[idx])
+          .getAs<mlir::IntegerAttr>(cir::CIRDialect::getAtomicAlignAttrName());
+  return align ? llvm::MaybeAlign(align.getInt()) : llvm::MaybeAlign();
+}
+
+CIRABIClassifierCommon::AtomicSignature
+CIRABIClassifierCommon::getAtomicSignature(mlir::Operation *op,
+                                           unsigned numArgs) {
+  auto argAttrs = op->getAttrOfType<mlir::ArrayAttr>(
+      cir::CIRDialect::getArgAttrsAttrName());
+  auto resAttrs = op->getAttrOfType<mlir::ArrayAttr>(
+      cir::CIRDialect::getResAttrsAttrName());
+  AtomicSignature atomics;
+  atomics.ret = getAtomicAlign(resAttrs, 0);
+  for (unsigned i = 0; i < numArgs; ++i)
+    atomics.args.push_back(getAtomicAlign(argAttrs, i));
+  return atomics;
+}
+
 /// Classify a cir.func using the LLVM ABI library.  Returns failure and
 /// emits an NYI error if the signature uses a type the bridge does not handle
 /// yet.
@@ -920,6 +1035,7 @@ CIRABIClassifierCommon::classifyFunction(cir::FuncOp func) {
   return classifySignature(fnTy.getReturnType(), fnTy.getInputs(),
                            requiredArgs(fnTy), getTargetInfo(func),
                            convertCallingConv(func.getCallingConv()),
+                           getAtomicSignature(func, fnTy.getNumInputs()),
                            [&]() { return func.emitOpError(); });
 }
 
@@ -932,7 +1048,7 @@ mlir::FailureOr<ArgClassification> CIRABIClassifierCommon::classifyVarArgType(
   MLIRContext *ctx = modOp->getContext();
   mlir::FailureOr<FunctionClassification> fc = classifySignature(
       cir::VoidType::get(ctx), mlir::TypeRange(ty), llvm::abi::RequiredArgs(0),
-      targetInfo, llvm::CallingConv::C, emitError);
+      targetInfo, llvm::CallingConv::C, AtomicSignature(), emitError);
   if (failed(fc))
     return mlir::failure();
   return fc->argInfos[0];
@@ -948,22 +1064,32 @@ mlir::FailureOr<ArgClassification> CIRABIClassifierCommon::classifyVarArgType(
 mlir::FailureOr<FunctionClassification>
 CIRABIClassifierCommon::classifyVariadicCall(
     cir::CIRCallOpInterface call, cir::FuncType calleeTy,
-    const llvm::abi::TargetInfo &targetInfo, llvm::CallingConv::ID callConv) {
+    const llvm::abi::TargetInfo &targetInfo, llvm::CallingConv::ID callConv,
+    const AtomicSignature &atomics) {
   assert(calleeTy.isVarArg() &&
          "only a variadic callee can take more operands than it declares");
   Operation *op = call.getOperation();
   return classifySignature(calleeTy.getReturnType(),
                            call.getArgOperands().getTypes(),
                            requiredArgs(calleeTy), targetInfo, callConv,
-                           [&]() { return op->emitOpError(); });
+                           atomics, [&]() { return op->emitOpError(); });
 }
 
 mlir::FailureOr<FunctionClassification>
 CIRABIClassifierCommon::classifyVariadicCall(cir::CIRCallOpInterface call,
                                              cir::FuncOp callee) {
-  return classifyVariadicCall(call, callee.getFunctionType(),
-                              getTargetInfo(callee),
-                              convertCallingConv(callee.getCallingConv()));
+  // The declared parameters and the return value are taken from the callee, so
+  // that they are classified the same way as in its own signature.
+  cir::FuncType calleeTy = callee.getFunctionType();
+  AtomicSignature atomics =
+      getAtomicSignature(call.getOperation(), call.getNumArgOperands());
+  AtomicSignature declared =
+      getAtomicSignature(callee, calleeTy.getNumInputs());
+  atomics.ret = declared.ret;
+  llvm::copy(declared.args, atomics.args.begin());
+  return classifyVariadicCall(call, calleeTy, getTargetInfo(callee),
+                              convertCallingConv(callee.getCallingConv()),
+                              atomics);
 }
 
 mlir::FailureOr<FunctionClassification>
@@ -972,10 +1098,12 @@ CIRABIClassifierCommon::classifyIndirectCall(cir::CIRCallOpInterface call) {
   const llvm::abi::TargetInfo &targetInfo =
       getTargetInfo(call->getParentOfType<cir::FuncOp>());
   llvm::CallingConv::ID callConv = convertCallingConv(call.getCallingConv());
+  AtomicSignature atomics =
+      getAtomicSignature(call.getOperation(), call.getNumArgOperands());
   if (call.getNumArgOperands() > funcTy.getNumInputs())
-    return classifyVariadicCall(call, funcTy, targetInfo, callConv);
+    return classifyVariadicCall(call, funcTy, targetInfo, callConv, atomics);
   return classifySignature(funcTy.getReturnType(), funcTy.getInputs(),
-                           requiredArgs(funcTy), targetInfo, callConv,
+                           requiredArgs(funcTy), targetInfo, callConv, atomics,
                            [&]() { return call->emitOpError(); });
 }
 

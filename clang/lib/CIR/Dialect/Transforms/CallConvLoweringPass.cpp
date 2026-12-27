@@ -93,6 +93,27 @@ template <typename OpTy> static void widenForArgMemory(OpTy op) {
       effects.getTargetMem0(), effects.getTargetMem1()));
 }
 
+/// Remove the `cir.atomic_align` attributes of \p op, a function or a call,
+/// which only the classification reads.
+static void eraseAtomicAlignAttrs(Operation *op) {
+  for (StringRef listName : {cir::CIRDialect::getArgAttrsAttrName(),
+                             cir::CIRDialect::getResAttrsAttrName()}) {
+    auto list = op->getAttrOfType<ArrayAttr>(listName);
+    if (!list)
+      continue;
+    SmallVector<Attribute> newList;
+    bool changed = false;
+    for (Attribute entry : list) {
+      NamedAttrList attrs(cast<DictionaryAttr>(entry));
+      changed |= static_cast<bool>(
+          attrs.erase(cir::CIRDialect::getAtomicAlignAttrName()));
+      newList.push_back(attrs.getDictionary(op->getContext()));
+    }
+    if (changed)
+      op->setAttr(listName, ArrayAttr::get(op->getContext(), newList));
+  }
+}
+
 #ifndef NDEBUG
 /// Whether \p callFc classifies a call's leading arguments and its return
 /// exactly as \p calleeFc classifies the callee's declared parameters and
@@ -467,6 +488,10 @@ void CallConvLoweringPass::runOnOperation() {
   // Everything in and around these functions now uses the target ABI.
   for (auto &kv : classifications)
     kv.first.setRequiresCallConvLowering(false);
+  moduleOp.walk([](Operation *op) {
+    if (isa<cir::FuncOp, cir::CIRCallOpInterface>(op))
+      eraseAtomicAlignAttrs(op);
+  });
 }
 
 } // namespace

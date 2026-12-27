@@ -1276,6 +1276,16 @@ public:
   clang::QualType buildFunctionArgList(clang::GlobalDecl gd,
                                        FunctionArgList &args);
 
+  /// Initialize the object at \p addr, which is a parameter of the atomic type
+  /// \p type, with the argument \p value. A compare-exchange also looks at the
+  /// padding of the object, so a plain store of the value is not enough.
+  void emitAtomicParamInit(QualType type, mlir::Value value, Address addr,
+                           SourceLocation loc);
+
+  /// Load the result of the current function from its return slot, in the form
+  /// in which the function returns it.
+  mlir::Value emitLoadOfReturnSlot(mlir::Location loc);
+
   /// Emit the function prologue: initialize the return value of an
   /// implicit-return-zero function and declare function arguments in the
   /// symbol table.

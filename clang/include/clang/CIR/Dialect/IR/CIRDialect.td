@@ -137,6 +137,12 @@ defset list<CIR_NamedAttr> CIR_NamedAttrs = {
   def CIR_ResAttrsAttrName : CIR_NamedAttr<"res_attrs">;
   def CIR_ArgAttrsAttrName : CIR_NamedAttr<"arg_attrs">;
   def CIR_RecordLayoutsAttrName : CIR_NamedAttr<"cir.record_layouts">;
+  // Marks a parameter or result declared `_Atomic`, in arg_attrs and
+  // res_attrs, with the alignment in bytes of the atomic type.  The CIR type
+  // is that of the value, and an atomic type can be more aligned than its
+  // value type.  CallConvLowering classifies the value from this and removes
+  // it.
+  def CIR_AtomicAlignAttrName : CIR_NamedAttr<"cir.atomic_align">;
   def CIR_TargetCPUAttrName : CIR_NamedAttr<"cir.target-cpu">;
   def CIR_TuneCPUAttrName : CIR_NamedAttr<"cir.tune-cpu">;
   def CIR_TargetFeaturesAttrName : CIR_NamedAttr<"cir.target-features">;
