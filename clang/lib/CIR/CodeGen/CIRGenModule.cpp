@@ -233,7 +233,8 @@ CIRGenModule::CIRGenModule(mlir::MLIRContext &mlirContext,
           /*no_trapping_math=*/langOpts.getDefaultExceptionMode() ==
               LangOptions::FPE_Ignore,
           /*ssp_buffer_size=*/cgo.SSPBufferSize,
-          /*loop_alignment=*/cgo.LoopAlignment));
+          /*loop_alignment=*/cgo.LoopAlignment,
+          /*wasm_exceptions=*/cgo.hasWasmExceptions()));
 
   if (cgo.OptimizationLevel > 0 || cgo.OptimizeSize > 0)
     getModule()->setAttr(cir::CIRDialect::getOptInfoAttrName(),

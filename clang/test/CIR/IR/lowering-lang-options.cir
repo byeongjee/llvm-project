@@ -12,7 +12,7 @@ module attributes {cir.lowering_options = #cir.lowering_options<
   sanitize_address = true, sanitize_kernel_address = true,
   sanitize_hwaddress = true, enable_noundef_attrs = false,
   no_trapping_math = true, ssp_buffer_size = 4,
-  loop_alignment = 32>} {
+  loop_alignment = 32, wasm_exceptions = true>} {
 }
 
 // CHECK: cir.lowering_options = #cir.lowering_options<
@@ -23,4 +23,4 @@ module attributes {cir.lowering_options = #cir.lowering_options<
 // CHECK-SAME: sanitize_address = true, sanitize_kernel_address = true,
 // CHECK-SAME: sanitize_hwaddress = true, enable_noundef_attrs = false,
 // CHECK-SAME: no_trapping_math = true, ssp_buffer_size = 4,
-// CHECK-SAME: loop_alignment = 32>
+// CHECK-SAME: loop_alignment = 32, wasm_exceptions = true>

@@ -77,3 +77,48 @@ module attributes {cir.triple = "x86_64-pc-windows-msvc"} {
     cir.return
   }
 }
+
+// -----
+
+// WebAssembly exceptions with EH ops.
+
+module attributes {
+  cir.triple = "wasm32-unknown-unknown",
+  cir.lowering_options = #cir.lowering_options<
+    exceptions = true, threadsafe_statics = true, cuda = false,
+    cuda_is_device = false, hip = false, hlsl = false, sycl_is_device = false,
+    gpu_rdc = false, openmp = false, openmp_is_target_device = false,
+    clang_abi_compat = 20, long_double_size = 128, sanitize_address = false,
+    sanitize_kernel_address = false, sanitize_hwaddress = false,
+    enable_noundef_attrs = true, no_trapping_math = true, ssp_buffer_size = 8,
+    wasm_exceptions = true>
+} {
+  cir.func @wasm_eh() {
+    // expected-error @below {{EH ABI lowering is not yet implemented for WebAssembly exceptions}}
+    cir.try_throw ^bb1, ^bb2
+  ^bb1:
+    cir.unreachable
+  ^bb2:
+    cir.unreachable
+  }
+}
+
+// -----
+
+// WebAssembly exceptions without EH ops are not diagnosed.
+
+module attributes {
+  cir.triple = "wasm32-unknown-unknown",
+  cir.lowering_options = #cir.lowering_options<
+    exceptions = true, threadsafe_statics = true, cuda = false,
+    cuda_is_device = false, hip = false, hlsl = false, sycl_is_device = false,
+    gpu_rdc = false, openmp = false, openmp_is_target_device = false,
+    clang_abi_compat = 20, long_double_size = 128, sanitize_address = false,
+    sanitize_kernel_address = false, sanitize_hwaddress = false,
+    enable_noundef_attrs = true, no_trapping_math = true, ssp_buffer_size = 8,
+    wasm_exceptions = true>
+} {
+  cir.func @wasm_no_eh() {
+    cir.return
+  }
+}
