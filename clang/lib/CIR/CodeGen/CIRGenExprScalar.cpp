@@ -2750,14 +2750,39 @@ mlir::Value ScalarExprEmitter::emitSub(const BinOpInfo &ops) {
   return diff;
 }
 
+/// Give the count of a vector shift the element type of the shifted vector,
+/// which the shift requires. Like the count of a scalar shift, the count is
+/// zero-extended even if it is signed.
+static mlir::Value convertVectorShiftCount(CIRGenBuilderTy &builder,
+                                           mlir::Value shifted,
+                                           mlir::Value count) {
+  auto shiftedTy = mlir::dyn_cast<cir::VectorType>(shifted.getType());
+  if (!shiftedTy || count.getType() == shiftedTy)
+    return count;
+
+  auto countTy = mlir::cast<cir::VectorType>(count.getType());
+  auto countEltTy = mlir::cast<cir::IntType>(countTy.getElementType());
+  unsigned shiftedWidth =
+      mlir::cast<cir::IntType>(shiftedTy.getElementType()).getWidth();
+  if (countEltTy.getWidth() == shiftedWidth)
+    return count;
+
+  if (countEltTy.isSigned() && countEltTy.getWidth() < shiftedWidth)
+    count = builder.createIntCast(
+        count, cir::VectorType::get(builder.getUIntNTy(countEltTy.getWidth()),
+                                    countTy.getSize()));
+  return builder.createIntCast(count, shiftedTy);
+}
+
 mlir::Value ScalarExprEmitter::emitShl(const BinOpInfo &ops) {
   // TODO: This misses out on the sanitizer check below.
   if (ops.isFixedPointOp())
     return emitFixedPointBinOp(ops);
 
-  // CIR accepts shift between different types, meaning nothing special
+  // CIR accepts scalar shifts between different types, meaning nothing special
   // to be done here. OTOH, LLVM requires the LHS and RHS to be the same type:
-  // promote or truncate the RHS to the same size as the LHS.
+  // promote or truncate the RHS to the same size as the LHS. The elements of
+  // vectors have to match in CIR as well.
 
   bool sanitizeSignedBase = cgf.sanOpts.has(SanitizerKind::ShiftBase) &&
                             ops.compType->hasSignedIntegerRepresentation() &&
@@ -2776,7 +2801,9 @@ mlir::Value ScalarExprEmitter::emitShl(const BinOpInfo &ops) {
            mlir::isa<cir::IntType>(ops.lhs.getType()))
     cgf.cgm.errorNYI("sanitizers");
 
-  return builder.createShiftLeft(cgf.getLoc(ops.loc), ops.lhs, ops.rhs);
+  return builder.createShiftLeft(
+      cgf.getLoc(ops.loc), ops.lhs,
+      convertVectorShiftCount(builder, ops.lhs, ops.rhs));
 }
 
 mlir::Value ScalarExprEmitter::emitShr(const BinOpInfo &ops) {
@@ -2784,9 +2811,10 @@ mlir::Value ScalarExprEmitter::emitShr(const BinOpInfo &ops) {
   if (ops.isFixedPointOp())
     return emitFixedPointBinOp(ops);
 
-  // CIR accepts shift between different types, meaning nothing special
+  // CIR accepts scalar shifts between different types, meaning nothing special
   // to be done here. OTOH, LLVM requires the LHS and RHS to be the same type:
-  // promote or truncate the RHS to the same size as the LHS.
+  // promote or truncate the RHS to the same size as the LHS. The elements of
+  // vectors have to match in CIR as well.
 
   // OpenCL 6.3j: shift values are effectively % word size of LHS.
   if (cgf.getLangOpts().OpenCL)
@@ -2797,7 +2825,9 @@ mlir::Value ScalarExprEmitter::emitShr(const BinOpInfo &ops) {
 
   // Note that we don't need to distinguish unsigned treatment at this
   // point since it will be handled later by LLVM lowering.
-  return builder.createShiftRight(cgf.getLoc(ops.loc), ops.lhs, ops.rhs);
+  return builder.createShiftRight(
+      cgf.getLoc(ops.loc), ops.lhs,
+      convertVectorShiftCount(builder, ops.lhs, ops.rhs));
 }
 
 mlir::Value ScalarExprEmitter::emitAnd(const BinOpInfo &ops) {
