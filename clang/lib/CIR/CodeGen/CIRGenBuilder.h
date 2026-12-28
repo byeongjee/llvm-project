@@ -504,11 +504,14 @@ public:
     auto baseAddr =
         cir::BaseClassAddrOp::create(*this, loc, ptrTy, addr.getPointer(),
                                      mlir::APInt(64, offset), assumeNotNull);
-    return Address(baseAddr, destType, addr.getAlignment());
+    return Address(baseAddr, destType,
+                   addr.getAlignment().alignmentAtOffset(
+                       clang::CharUnits::fromQuantity(offset)));
   }
 
   Address createDerivedClassAddr(mlir::Location loc, Address addr,
                                  mlir::Type destType, unsigned offset,
+                                 clang::CharUnits alignment,
                                  bool assumeNotNull) {
     if (destType == addr.getElementType())
       return addr;
@@ -517,7 +520,7 @@ public:
     auto derivedAddr =
         cir::DerivedClassAddrOp::create(*this, loc, ptrTy, addr.getPointer(),
                                         mlir::APInt(64, offset), assumeNotNull);
-    return Address(derivedAddr, destType, addr.getAlignment());
+    return Address(derivedAddr, destType, alignment);
   }
 
   //===--------------------------------------------------------------------===//
