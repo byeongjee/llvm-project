@@ -2814,7 +2814,10 @@ RValue CIRGenFunction::emitBuiltinExpr(const GlobalDecl &gd, unsigned builtinID,
     mlir::Location loc = getLoc(e->getExprLoc());
 
     cir::EhLongjmpOp::create(builder, loc, buf);
-    cir::UnreachableOp::create(builder, loc);
+
+    // longjmp doesn't return. Mark this as unreachable, but preserve an
+    // insertion point.
+    emitUnreachable(e->getExprLoc(), /*createNewBlock=*/true);
     return RValue::get(nullptr);
   }
   case Builtin::BI__builtin_launder: {
