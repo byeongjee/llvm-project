@@ -1561,11 +1561,12 @@ public:
         groupExitsByDestination(exits);
     bool isMultiExit = destinations.size() > 1;
 
-    // If every exit from the body is a musttail return, nothing reaches the
-    // normal cleanup, so it is dropped rather than emitted as dead code. The
-    // EH path is still built. The only cleanup a musttail call may skip and
-    // still unwind through is a lifetime marker, which is pushed as an "all"
-    // cleanup, and the body can throw before reaching the tail call.
+    // If the body has no exits, nothing reaches the normal cleanup, so it is
+    // dropped rather than emitted as dead code. The EH path is still built,
+    // since the body can throw before it reaches the point that doesn't
+    // complete. For a body that ends in a musttail return, the only cleanup the
+    // call may skip and still unwind through is a lifetime marker, which is
+    // pushed as an "all" cleanup.
     bool emitNormalCleanup = hasNormalCleanup && !exits.empty();
 
     // Get references to region blocks before inlining.
@@ -1843,35 +1844,20 @@ public:
     // branches to it, and no goto reaches it since it has no label. Counted as
     // an exit, it would give the scope a second destination and a needless
     // dispatch.
-    [[maybe_unused]] bool erasedDeadContinuation = false;
     for (mlir::Block &block : llvm::make_early_inc_range(
              llvm::drop_begin(cleanupOp.getBodyRegion()))) {
       if (block.hasNoPredecessors() && llvm::hasSingleElement(block) &&
-          isa<cir::YieldOp>(block.front())) {
+          isa<cir::YieldOp>(block.front()))
         rewriter.eraseBlock(&block);
-        erasedDeadContinuation = true;
-      }
     }
 
     bool hasEHCleanup = cleanupOp.getCleanupKindAttr().isEH();
 
-    // Collect all exits from the body region.
+    // Collect all exits from the body region. There are none if the body never
+    // completes normally, for example because it ends in a cir.unreachable or a
+    // musttail return, or loops forever.
     llvm::SmallVector<CleanupExit> exits;
     collectExits(cleanupOp.getBodyRegion(), exits);
-
-#ifndef NDEBUG
-    // A body with no exits at all only happens when every path out of it is a
-    // musttail return, which leaves the function without running the cleanup,
-    // or when its only exit was a dead continuation because the body never
-    // completes normally.
-    bool hasMustTailCall = false;
-    cleanupOp.getBodyRegion().walk([&](cir::CallOp callOp) {
-      hasMustTailCall |=
-          callOp.getTailCallKind() == cir::TailCallKind::MustTail;
-    });
-    assert((!exits.empty() || hasMustTailCall || erasedDeadContinuation) &&
-           "cleanup scope body has no exit");
-#endif
 
     // Collect non-nothrow calls and throws that need to be converted to
     // try_call/try_throw. A marker-only cleanup must not introduce an unwind

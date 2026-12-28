@@ -1,0 +1,104 @@
+// RUN: cir-opt %s -cir-flatten-cfg -o %t.cir
+// RUN: FileCheck --input-file=%t.cir %s
+
+cir.func private @mayThrow()
+cir.func private @cleanup() attributes {nothrow}
+
+// Control never leaves the body, so the normal cleanup is dropped.
+cir.func @test_unreachable() {
+  cir.cleanup.scope {
+    cir.call @mayThrow() : () -> ()
+    cir.unreachable
+  } cleanup normal {
+    cir.call @cleanup() nothrow : () -> ()
+    cir.yield
+  }
+  cir.return
+}
+
+// CHECK-LABEL: cir.func @test_unreachable()
+// CHECK-NEXT:    cir.br ^[[BODY:bb[0-9]+]]
+// CHECK-NEXT:  ^[[BODY]]:
+// CHECK-NEXT:    cir.call @mayThrow()
+// CHECK-NEXT:    cir.unreachable
+// CHECK-NEXT:  ^{{.*}}:  // no predecessors
+// CHECK-NEXT:    cir.return
+// CHECK-NEXT:  }
+
+// The body can still unwind, so the EH cleanup is kept.
+cir.func @test_unreachable_all() {
+  cir.cleanup.scope {
+    cir.call @mayThrow() : () -> ()
+    cir.unreachable
+  } cleanup all {
+    cir.call @cleanup() nothrow : () -> ()
+    cir.yield
+  }
+  cir.return
+}
+
+// CHECK-LABEL: cir.func @test_unreachable_all()
+// CHECK-NEXT:    cir.br ^[[BODY:bb[0-9]+]]
+// CHECK-NEXT:  ^[[BODY]]:
+// CHECK-NEXT:    cir.try_call @mayThrow() ^[[NORMAL:bb[0-9]+]], ^[[UNWIND:bb[0-9]+]]
+// CHECK-NEXT:  ^[[NORMAL]]:
+// CHECK-NEXT:    cir.unreachable
+// CHECK-NEXT:  ^[[UNWIND]]:
+// CHECK-NEXT:    %[[TOKEN:.*]] = cir.eh.initiate cleanup
+// CHECK-NEXT:    cir.br ^[[EH_CLEANUP:bb[0-9]+]](%[[TOKEN]] : !cir.eh_token)
+// CHECK-NEXT:  ^[[EH_CLEANUP]](%[[EH_TOKEN:.*]]: !cir.eh_token):
+// CHECK-NEXT:    %[[CLEANUP_TOKEN:.*]] = cir.begin_cleanup %[[EH_TOKEN]]
+// CHECK-NEXT:    cir.call @cleanup() nothrow
+// CHECK-NEXT:    cir.end_cleanup %[[CLEANUP_TOKEN]]
+// CHECK-NEXT:    cir.resume %[[EH_TOKEN]]
+// CHECK-NEXT:  ^{{.*}}:  // no predecessors
+// CHECK-NEXT:    cir.return
+// CHECK-NEXT:  }
+
+cir.func @test_infinite_loop() {
+  cir.cleanup.scope {
+    cir.br ^bb1
+  ^bb1:
+    cir.call @mayThrow() : () -> ()
+    cir.br ^bb1
+  } cleanup normal {
+    cir.call @cleanup() nothrow : () -> ()
+    cir.yield
+  }
+  cir.return
+}
+
+// CHECK-LABEL: cir.func @test_infinite_loop()
+// CHECK-NEXT:    cir.br ^[[BODY:bb[0-9]+]]
+// CHECK-NEXT:  ^[[BODY]]:
+// CHECK-NEXT:    cir.br ^[[LOOP:bb[0-9]+]]
+// CHECK-NEXT:  ^[[LOOP]]:
+// CHECK-NEXT:    cir.call @mayThrow()
+// CHECK-NEXT:    cir.br ^[[LOOP]]
+// CHECK-NEXT:  ^{{.*}}:  // no predecessors
+// CHECK-NEXT:    cir.return
+// CHECK-NEXT:  }
+
+// Flattening the inner scope leaves a dead continuation in the outer one.
+cir.func @test_nested() {
+  cir.cleanup.scope {
+    cir.cleanup.scope {
+      cir.unreachable
+    } cleanup normal {
+      cir.call @cleanup() nothrow : () -> ()
+      cir.yield
+    }
+    cir.yield
+  } cleanup normal {
+    cir.call @cleanup() nothrow : () -> ()
+    cir.yield
+  }
+  cir.return
+}
+
+// CHECK-LABEL: cir.func @test_nested()
+// CHECK-NOT:     cir.call @cleanup
+// CHECK:         cir.unreachable
+// CHECK-NEXT:  ^{{.*}}:  // no predecessors
+// CHECK-NEXT:    cir.return
+// CHECK-NEXT:  }
