@@ -1484,12 +1484,18 @@ Address CIRGenFunction::getAddressOfDerivedClass(
   CharUnits nonVirtualOffset =
       cgm.computeNonVirtualBaseClassOffset(derived, path);
 
+  // The alignment of the base says nothing about a derived object that starts
+  // at a different address.
+  CharUnits alignment = nonVirtualOffset.isZero()
+                            ? baseAddr.getAlignment()
+                            : cgm.getClassPointerAlignment(derived);
+
   // Note that in OG, no offset (nonVirtualOffset.getQuantity() == 0) means it
   // just gives the address back. In CIR a `cir.derived_class` is created and
   // made into a nop later on during lowering.
-  return builder.createDerivedClassAddr(loc, baseAddr, derivedValueTy,
-                                        nonVirtualOffset.getQuantity(),
-                                        /*assumeNotNull=*/!nullCheckValue);
+  return builder.createDerivedClassAddr(
+      loc, baseAddr, derivedValueTy, nonVirtualOffset.getQuantity(), alignment,
+      /*assumeNotNull=*/!nullCheckValue);
 }
 
 Address CIRGenFunction::getAddressOfBaseClass(
