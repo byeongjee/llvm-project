@@ -1454,7 +1454,14 @@ mlir::Attribute ConstantEmitter::emitForMemory(CIRGenModule &cgm,
       return c;
 
     assert(innerSize < outerSize && "emitted over-large constant for atomic");
-    cgm.errorNYI("emitForMemory: tail padding in atomic initializer");
+
+    CIRGenBuilderTy &builder = cgm.getBuilder();
+    auto paddedType =
+        mlir::cast<cir::StructType>(cgm.getTypes().convertTypeForMem(destType));
+    mlir::Type paddingType = paddedType.getMembers()[1];
+    mlir::Attribute elts[] = {c, cir::ZeroAttr::get(paddingType)};
+    return builder.getConstRecordOrZeroAttr(builder.getArrayAttr(elts),
+                                            paddedType);
   }
 
   // In HLSL bool vectors are stored in memory as a vector of i32
@@ -1527,7 +1534,7 @@ mlir::Attribute ConstantEmitter::tryEmitPrivate(const APValue &value,
     mlir::TypedAttr filler;
     if (value.hasArrayFiller()) {
       mlir::Attribute fillerTemp =
-          tryEmitPrivate(value.getArrayFiller(), arrayElementTy);
+          tryEmitPrivateForMemory(value.getArrayFiller(), arrayElementTy);
       if (!fillerTemp)
         return {};
       filler = dyn_cast<mlir::TypedAttr>(fillerTemp);
